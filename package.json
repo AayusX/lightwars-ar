@@ -1,0 +1,21 @@
+{
+  "name": "lightwars-ar",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Light Wars AR — a lightweight room-scale laser tag party game that runs in the browser. Built to stay smooth on 2 GB RAM phones.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^5.2.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0"
+  }
+}
