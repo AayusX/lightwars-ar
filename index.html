@@ -17,8 +17,11 @@
     <main id="app">
       <!-- Lobby -->
       <section id="lobby" class="screen">
-        <p class="eyebrow">Light Wars AR · Laser Tag Party</p>
-        <h1 class="title">Your room is<br />the arena.</h1>
+        <div class="topbar">
+          <span class="wordmark">Light Wars <span>AR</span></span>
+          <span class="topbar__meta">1–6 players · same Wi-Fi</span>
+        </div>
+        <h1 class="title">Your room is<br />the arena</h1>
         <p class="lede">
           Your phone is the blaster. Walk, duck behind the sofa, aim through
           the camera — no vests, no headsets, no extra hardware.
@@ -158,7 +161,7 @@
             <div class="blaster__body"></div>
             <div class="blaster__barrel"></div>
           </div>
-          <button id="fireBtn" class="fire-btn" type="button">FIRE</button>
+          <button id="fireBtn" class="fire-btn" type="button">Fire</button>
         </div>
 
         <div class="paused" id="pausedOverlay" hidden>
@@ -169,7 +172,10 @@
 
       <!-- Game over / podium -->
       <section id="end" class="screen" hidden>
-        <p class="eyebrow">Match over</p>
+        <div class="topbar">
+          <span class="wordmark">Light Wars <span>AR</span></span>
+          <span class="topbar__meta">Match over</span>
+        </div>
         <h1 class="title">Podium</h1>
         <ol id="podium" class="podium"></ol>
         <p id="finalScore" class="lede"></p>

@@ -536,10 +536,7 @@ function draw(now: number) {
       if (pos.x < -r || pos.x > w + r || pos.y < -r || pos.y > h + r) continue;
       ctx.save();
       ctx.globalAlpha = p.alive ? 1 : 0.35;
-      const grad = ctx.createRadialGradient(pos.x - r * 0.3, pos.y - r * 0.3, r * 0.2, pos.x, pos.y, r);
-      grad.addColorStop(0, '#4a3a44');
-      grad.addColorStop(1, '#171113');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = '#241a20';
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -581,11 +578,8 @@ function draw(now: number) {
     const spawning = now - d.spawnAt < 350;
     ctx.save();
     ctx.globalAlpha = spawning ? (now - d.spawnAt) / 350 : 1;
-    // body
-    const grad = ctx.createRadialGradient(pos.x - pos.r * 0.3, pos.y - pos.r * 0.3, pos.r * 0.2, pos.x, pos.y, pos.r);
-    grad.addColorStop(0, d.spec.boss ? '#8a4a56' : '#4a3a44');
-    grad.addColorStop(1, '#171113');
-    ctx.fillStyle = grad;
+    // body: flat matte shell, colour lives in the ring and eye
+    ctx.fillStyle = d.spec.boss ? '#33202b' : '#241a20';
     ctx.beginPath();
     ctx.arc(pos.x, pos.y, pos.r, 0, Math.PI * 2);
     ctx.fill();
@@ -616,15 +610,21 @@ function draw(now: number) {
     ctx.restore();
   }
 
-  // Beams
+  // Beams: a coloured core line with a thin pale centre. No shadow blur —
+  // glow filters are the first thing to stutter on a 2 GB phone.
   for (const b of state.beams) {
     const age = (now - b.born) / b.life;
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - age);
     ctx.strokeStyle = b.color;
     ctx.lineWidth = 3;
-    ctx.shadowColor = b.color;
-    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.moveTo(b.x1, b.y1);
+    ctx.lineTo(b.x2, b.y2);
+    ctx.stroke();
+    ctx.globalAlpha = Math.max(0, 1 - age) * 0.85;
+    ctx.strokeStyle = '#fff7ee';
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(b.x1, b.y1);
     ctx.lineTo(b.x2, b.y2);
