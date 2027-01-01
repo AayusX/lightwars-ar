@@ -16,100 +16,171 @@
   <body>
     <main id="app">
       <!-- Lobby -->
-      <section id="lobby" class="screen">
-        <div class="topbar">
-          <span class="wordmark">Light Wars <span>AR</span></span>
-          <span class="topbar__meta">1–6 players · same Wi-Fi</span>
-        </div>
-        <h1 class="title">Your room is<br />the arena</h1>
-        <p class="lede">
-          Your phone is the blaster. Walk, duck behind the sofa, aim through
-          the camera — no vests, no headsets, no extra hardware.
-        </p>
+      <section id="lobby" class="screen screen--lobby">
+        <video id="lobbyCam" class="lobby-cam" autoplay playsinline muted aria-hidden="true"></video>
+        <div class="lobby-bg" aria-hidden="true"></div>
 
-        <label class="field">
-          <span>Tag name</span>
-          <input id="playerName" type="text" value="AayusX" maxlength="16" autocomplete="off" />
-        </label>
+        <div class="lobby-shell">
+          <header class="lobby-head">
+            <div class="lobby-update">
+              <p class="lobby-update__title">Latest update</p>
+              <p>AR team battle<br />QR markers · Socket.IO rooms</p>
+            </div>
 
-        <fieldset class="weapons">
-          <legend>Game mode</legend>
-          <label class="weapon">
-            <input type="radio" name="mode" value="solo" checked />
-            <span class="weapon__name">Solo — drone waves</span>
-            <span class="weapon__stats">Practice against AI drones in your room</span>
-          </label>
-          <label class="weapon">
-            <input type="radio" name="mode" value="mp" />
-            <span class="weapon__name">AR team battle — same Wi-Fi</span>
-            <span class="weapon__stats">Scan a friend's marker QR to lock on. Shoot them, their health drops.</span>
-          </label>
-        </fieldset>
+            <div class="lobby-brand">
+              <p class="wordmark wordmark--hero">LIGHT&nbsp;WARS<span class="wordmark__ar">.AR</span></p>
+              <nav class="lobby-nav" aria-label="Lobby sections">
+                <button type="button" class="lobby-tab is-active" data-target="playPanel">Play game</button>
+                <button type="button" class="lobby-tab" data-target="slotsRow">Locker</button>
+                <button type="button" class="lobby-tab" data-target="scoresPanel">Leaderboard</button>
+                <button type="button" class="lobby-tab" data-target="howtoPanel">How to play</button>
+              </nav>
+            </div>
 
-        <div id="mpPanel" class="mp-panel" hidden>
-          <label class="field">
-            <span>Relay server (run <code>npm run server</code> on your Wi-Fi computer)</span>
-            <input id="serverUrl" type="text" inputmode="url" autocomplete="off" />
-          </label>
-          <div class="mp-row">
-            <button id="createRoomBtn" class="ghost-btn" type="button">Create room</button>
-            <label class="mp-code">
-              <span class="sr-only">Room code</span>
-              <input id="roomCode" type="text" maxlength="4" placeholder="CODE" autocomplete="off" />
-            </label>
-            <button id="joinRoomBtn" class="ghost-btn" type="button">Join</button>
+            <div class="lobby-status">
+              <span class="relay-pill" id="relayPill"><span class="relay-pill__dot"></span><span id="relayPillText">Relay offline</span></span>
+            </div>
+          </header>
+
+          <aside class="missions" aria-label="Missions">
+            <div class="missions__tabs"><span class="missions__tab is-active">Daily</span></div>
+            <h2 class="missions__title">Missions</h2>
+            <ul class="missions__list" id="missionsList"></ul>
+          </aside>
+
+          <div class="slots" id="slotsRow" aria-label="Loadout">
+            <div class="slot">
+              <span class="slot__label">Mode</span>
+              <div class="slot__choice" role="group" aria-label="Game mode">
+                <button type="button" class="slot__btn" data-mode="solo">Solo</button>
+                <button type="button" class="slot__btn is-selected" data-mode="mp">AR team</button>
+              </div>
+              <span class="slot__hint">Same-room friends</span>
+            </div>
+            <div class="slot">
+              <span class="slot__label">Blaster</span>
+              <div class="slot__choice" role="group" aria-label="Starter blaster">
+                <button type="button" class="slot__btn is-selected" data-weapon="onyx">Onyx</button>
+                <button type="button" class="slot__btn" data-weapon="viper">Viper</button>
+              </div>
+              <span class="slot__hint" id="weaponHint">Heavy pistol · strong hits, runs hot</span>
+            </div>
+            <div class="slot">
+              <span class="slot__label">Room</span>
+              <strong class="slot__room" id="slotRoom">—</strong>
+              <span class="slot__hint" id="slotRoomHint">Create or join in the panel below</span>
+            </div>
           </div>
-          <label class="toggle">
-            <input id="evenFooting" type="checkbox" />
-            <span><strong>Even Footing</strong> — everyone uses identical damage (host lobby rule)</span>
-          </label>
-          <p id="mpStatus" class="mp-status" aria-live="polite">Not connected. Create a room and share the code, or join a friend's.</p>
-          <p class="fineprint">
-            Rules of the real arena: stand still and turn — no running with
-            the camera up. Shots you land drop your friend's health on
-            <em>their</em> phone, live.
-          </p>
-        </div>
 
-        <fieldset class="weapons">
-          <legend>Starter blaster</legend>
-          <label class="weapon">
-            <input type="radio" name="weapon" value="onyx" checked />
-            <span class="weapon__name">Onyx</span>
-            <span class="weapon__stats">Heavy pistol · strong hits, runs hot</span>
-          </label>
-          <label class="weapon">
-            <input type="radio" name="weapon" value="viper" />
-            <span class="weapon__name">Viper</span>
-            <span class="weapon__stats">Sidearm · fast shots, wild aim</span>
-          </label>
-        </fieldset>
+          <div class="lobby-panel" id="playPanel">
+            <label class="field">
+              <span>Tag name</span>
+              <input id="playerName" type="text" value="AayusX" maxlength="16" autocomplete="off" />
+            </label>
 
-        <label class="toggle">
-          <input id="useCamera" type="checkbox" checked />
-          <span>Use my camera (the room becomes the arena)</span>
-        </label>
-        <p class="fineprint">
-          Camera stays on your phone — video is never uploaded. Without
-          camera permission the game still runs on a practice backdrop.
-        </p>
+            <fieldset class="weapons weapons--sr-only" aria-hidden="true">
+              <legend>Game mode</legend>
+              <label class="weapon">
+                <input type="radio" name="mode" value="solo" checked />
+                <span class="weapon__name">Solo — drone waves</span>
+                <span class="weapon__stats">Practice against AI drones in your room</span>
+              </label>
+              <label class="weapon">
+                <input type="radio" name="mode" value="mp" />
+                <span class="weapon__name">AR team battle — same Wi-Fi</span>
+                <span class="weapon__stats">Scan a friend's marker QR to lock on. Shoot them, their health drops.</span>
+              </label>
+            </fieldset>
 
-        <button id="startBtn" class="cta" type="button">Enter the arena</button>
+            <div id="mpPanel" class="mp-panel" hidden>
+              <label class="field">
+                <span>Relay server (run <code>npm run server</code> on your Wi-Fi computer)</span>
+                <input id="serverUrl" type="text" inputmode="url" autocomplete="off" />
+              </label>
+              <div class="mp-row">
+                <button id="createRoomBtn" class="ghost-btn" type="button">Create room</button>
+                <label class="mp-code">
+                  <span class="sr-only">Room code</span>
+                  <input id="roomCode" type="text" maxlength="4" placeholder="CODE" autocomplete="off" />
+                </label>
+                <button id="joinRoomBtn" class="ghost-btn" type="button">Join</button>
+              </div>
+              <label class="toggle">
+                <input id="evenFooting" type="checkbox" />
+                <span><strong>Even Footing</strong> — everyone uses identical damage (host lobby rule)</span>
+              </label>
+              <p id="mpStatus" class="mp-status" aria-live="polite">Not connected. Create a room and share the code, or join a friend's.</p>
+              <p class="fineprint">
+                Rules of the real arena: stand still and turn — no running with
+                the camera up. Shots you land drop your friend's health on
+                <em>their</em> phone, live.
+              </p>
+            </div>
 
-        <div class="howto">
-          <h2>How to play</h2>
-          <ul>
-            <li>Hold the phone up like a blaster and move your body to aim.</li>
-            <li>Tap <strong>FIRE</strong> (or tap / press Space) to shoot the crosshair.</li>
-            <li>Watch the heat bar — overheat and you cannot fire. Vent or spend a Cooldown.</li>
-            <li>Tacticals: Flash Bang stuns, Smoke slows, Cooldown vents heat.</li>
-            <li>Survive escalating drone waves. A boss drone arrives every 5th wave.</li>
-          </ul>
-        </div>
+            <fieldset class="weapons weapons--sr-only" aria-hidden="true">
+              <legend>Starter blaster</legend>
+              <label class="weapon">
+                <input type="radio" name="weapon" value="onyx" checked />
+                <span class="weapon__name">Onyx</span>
+                <span class="weapon__stats">Heavy pistol · strong hits, runs hot</span>
+              </label>
+              <label class="weapon">
+                <input type="radio" name="weapon" value="viper" />
+                <span class="weapon__name">Viper</span>
+                <span class="weapon__stats">Sidearm · fast shots, wild aim</span>
+              </label>
+            </fieldset>
 
-        <div class="scores-box">
-          <h2>Local podium</h2>
-          <ol id="bestScores" class="best-scores"></ol>
+            <label class="toggle">
+              <input id="useCamera" type="checkbox" checked />
+              <span>Use my camera (the room becomes the arena)</span>
+            </label>
+            <p class="fineprint">
+              Camera stays on your phone — video is never uploaded. Without
+              camera permission the game still runs on a practice backdrop.
+            </p>
+          </div>
+
+          <div class="lobby-play" id="weaponsPanel">
+            <button id="startBtn" class="cta cta--play" type="button">Play</button>
+            <div class="lobby-play__row">
+              <button id="quickPrivateBtn" class="ghost-btn" type="button">Private room</button>
+              <button id="quickSoloBtn" class="ghost-btn" type="button">Solo waves</button>
+            </div>
+            <p class="lobby-online">Up to 6 players per room · same Wi-Fi</p>
+          </div>
+
+          <div class="howto" id="howtoPanel">
+            <h2>How to play</h2>
+            <ul>
+              <li>Hold the phone up like a blaster and move your body to aim.</li>
+              <li>Tap <strong>Fire</strong> (or tap / press Space) to shoot the crosshair.</li>
+              <li>In AR battles, aim at a friend's <strong>QR marker</strong> to lock on, then fire.</li>
+              <li>Watch the heat bar — overheat and you cannot fire. Vent or spend a Cooldown.</li>
+              <li>Tacticals: Flash Bang stuns, Smoke slows, Cooldown vents heat.</li>
+              <li>Survive escalating drone waves. A boss drone arrives every 5th wave.</li>
+            </ul>
+          </div>
+
+          <div class="scores-box" id="scoresPanel">
+            <h2>Local podium</h2>
+            <ol id="bestScores" class="best-scores"></ol>
+          </div>
+
+          <footer class="lobby-foot">
+            <a class="community-link" href="https://www.reddit.com/r/AgentBloom/" target="_blank" rel="noopener noreferrer">
+              Join the community — r/AgentBloom
+            </a>
+            <nav class="lobby-foot__links" aria-label="Footer">
+              <a href="https://github.com/AayusX/lightwars-ar" target="_blank" rel="noopener noreferrer">GitHub</a>
+              <span aria-hidden="true">|</span>
+              <a href="https://www.reddit.com/r/AgentBloom/" target="_blank" rel="noopener noreferrer">Reddit</a>
+              <span aria-hidden="true">|</span>
+              <a href="https://x.com/AayushAa91941" target="_blank" rel="noopener noreferrer">X</a>
+              <span aria-hidden="true">|</span>
+              <a href="https://www.linkedin.com/in/aayush-bhandari-432093353/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+            </nav>
+          </footer>
         </div>
       </section>
 

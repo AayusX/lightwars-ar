@@ -108,6 +108,7 @@ const state = {
   arEngine: null as ArEngine | null,
   scanner: null as MarkerScanner | null,
   tracked: new Map<string, { point: ScreenPoint; widthPx: number; lastSeenAt: number }>(),
+  lobbyStream: null as MediaStream | null,
 };
 
 let audioCtx: AudioContext | null = null;
@@ -265,6 +266,8 @@ const sessionEvents = {
       `Room ${code} — you are on the ${team.toUpperCase()} team. Share the code, then press "Enter the arena".` +
         (evenFooting ? ' Even Footing is ON: equal damage for everyone.' : ''),
     );
+    setRelayPill('on', `Room ${code} · ${team}`);
+    setSlotRoom(code, `${team} team · press Play when friends join`);
   },
   onPlayers(players: RemotePlayer[], evenFooting: boolean, endsAt: number) {
     state.players = new Map(players.map((p) => [p.id, p]));
@@ -313,6 +316,7 @@ const sessionEvents = {
       2200,
     );
     beep(300, 60, 0.3, 'sawtooth', 0.07);
+    if (data.killerId === state.myId) bumpStat('arKills', 1);
   },
   onRespawn(id: string) {
     state.arEngine?.playerRespawned(id);
@@ -345,6 +349,8 @@ const sessionEvents = {
     state.roomCode = '';
     state.players.clear();
     mpStatus('Disconnected from relay. Tap Create or Join to reconnect.');
+    setRelayPill('off', 'Relay offline');
+    setSlotRoom('—', 'Create or join in the panel below');
     renderPlayersHud();
   },
 };
@@ -358,6 +364,7 @@ async function connectMultiplayer(kind: 'create' | 'join') {
     `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
   state.session ??= new GameSession();
   mpStatus(`Connecting to ${url} …`);
+  setRelayPill('wait', 'Connecting…');
   try {
     await state.session.connect(
       url,
@@ -444,6 +451,7 @@ function shoot() {
     if (d.hp <= 0) {
       state.score += d.spec.score + (d.spec.boss ? 250 : 0);
       sfx.down();
+    bumpStat('kills', 1);
       state.beams.push({ x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y - pos.r * 2.2, color: '#ffffff', born: now, life: 240 });
       state.drones.splice(i, 1);
     }
@@ -531,6 +539,7 @@ function update(dt: number) {
   ) {
     state.betweenWaves = true;
     state.score += 150;
+    bumpStat('waves', 1);
     showBanner(`WAVE ${state.wave} CLEARED`);
     window.setTimeout(() => {
       if (state.running && !state.paused) startWave(state.wave + 1);
@@ -787,6 +796,13 @@ function escapeHtml(text: string): string {
 async function startCamera() {
   video.removeAttribute('data-live');
   if (!($<HTMLInputElement>('useCamera')).checked) return;
+  // Reuse the lobby preview stream when it is already live.
+  if (state.lobbyStream?.active) {
+    video.srcObject = state.lobbyStream;
+    await video.play().catch(() => undefined);
+    video.setAttribute('data-live', 'true');
+    return;
+  }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
@@ -806,10 +822,35 @@ async function startCamera() {
 }
 
 function stopCamera() {
-  const stream = video.srcObject as MediaStream | null;
+  const stream = (video.srcObject as MediaStream | null) ?? state.lobbyStream;
   stream?.getTracks().forEach((track) => track.stop());
   video.srcObject = null;
   video.removeAttribute('data-live');
+  const lobbyCam = document.getElementById('lobbyCam') as HTMLVideoElement | null;
+  if (lobbyCam) {
+    lobbyCam.srcObject = null;
+    lobbyCam.classList.remove('is-live');
+  }
+  state.lobbyStream = null;
+}
+
+/** Blurred live backdrop for the lobby (Deadshot-style menu scene). */
+async function startLobbyPreview() {
+  if (state.lobbyStream?.active) return;
+  if (!($<HTMLInputElement>('useCamera'))?.checked) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
+      audio: false,
+    });
+    state.lobbyStream = stream;
+    const lobbyCam = $<HTMLVideoElement>('lobbyCam');
+    lobbyCam.srcObject = stream;
+    await lobbyCam.play().catch(() => undefined);
+    lobbyCam.classList.add('is-live');
+  } catch {
+    /* practice backdrop gradient remains */
+  }
 }
 
 async function requestOrientationPermission() {
@@ -1115,6 +1156,75 @@ $('soundBtn').addEventListener('click', (event) => {
   btn.setAttribute('aria-pressed', String(state.sound));
 });
 
+/* ---------- lobby stats & missions ---------- */
+
+const STATS_KEY = 'lightwars-ar.stats.v1';
+
+interface PlayerStats {
+  kills: number;
+  waves: number;
+  arKills: number;
+}
+
+function loadStats(): PlayerStats {
+  try {
+    const raw = localStorage.getItem(STATS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Partial<PlayerStats>) : {};
+    return { kills: parsed.kills ?? 0, waves: parsed.waves ?? 0, arKills: parsed.arKills ?? 0 };
+  } catch {
+    return { kills: 0, waves: 0, arKills: 0 };
+  }
+}
+
+function bumpStat(key: keyof PlayerStats, by = 1) {
+  const stats = loadStats();
+  stats[key] += by;
+  try {
+    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+  } catch {
+    /* private mode */
+  }
+  renderMissions();
+}
+
+function renderMissions() {
+  const list = document.getElementById('missionsList');
+  if (!list) return;
+  const stats = loadStats();
+  const missions = [
+    { label: 'Down 3 drones', goal: 3, value: Math.min(stats.kills, 3) },
+    { label: 'Clear 3 waves', goal: 3, value: Math.min(stats.waves, 3) },
+    { label: 'Tag out a friend in AR', goal: 1, value: Math.min(stats.arKills, 1) },
+  ];
+  list.innerHTML = missions
+    .map((m) => {
+      const pct = Math.round((m.value / m.goal) * 100);
+      const done = m.value >= m.goal;
+      return (
+        `<li class="mission">` +
+        `<span class="mission__label"><span>${m.label}</span><span>${m.value}/${m.goal}</span></span>` +
+        `<span class="mission__track"><span class="mission__fill${done ? ' is-done' : ''}" style="width:${pct}%"></span></span>` +
+        `</li>`
+      );
+    })
+    .join('');
+}
+
+function setRelayPill(mode: 'on' | 'off' | 'wait', text: string) {
+  const pill = document.getElementById('relayPill');
+  const label = document.getElementById('relayPillText');
+  if (!pill || !label) return;
+  pill.classList.toggle('is-on', mode === 'on');
+  label.textContent = text;
+}
+
+function setSlotRoom(code: string, hint: string) {
+  const room = document.getElementById('slotRoom');
+  const roomHint = document.getElementById('slotRoomHint');
+  if (room) room.textContent = code;
+  if (roomHint) roomHint.textContent = hint;
+}
+
 /* ---------- lobby wiring ---------- */
 
 const mpPanel = $('mpPanel');
@@ -1132,6 +1242,80 @@ for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="mod
 
 $('createRoomBtn').addEventListener('click', () => void connectMultiplayer('create'));
 $('joinRoomBtn').addEventListener('click', () => void connectMultiplayer('join'));
+
+/* Tabs: Deadshot-style menu nav — switch the active tab and scroll to its panel. */
+for (const tab of document.querySelectorAll<HTMLButtonElement>('.lobby-tab')) {
+  tab.addEventListener('click', () => {
+    for (const t of document.querySelectorAll('.lobby-tab')) t.classList.remove('is-active');
+    tab.classList.add('is-active');
+    const target = document.getElementById(tab.dataset.target ?? '');
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+/* Loadout slots drive the hidden form radios so one source of truth remains. */
+function selectRadio(name: string, value: string) {
+  const radio = document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`);
+  if (radio && !radio.checked) {
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+function syncSlotGroup(selector: string, activeValue: string) {
+  for (const btn of document.querySelectorAll<HTMLElement>(selector)) {
+    btn.classList.toggle('is-selected', btn.dataset.mode === activeValue || btn.dataset.weapon === activeValue);
+  }
+}
+
+const WEAPON_HINTS: Record<string, string> = {
+  onyx: 'Heavy pistol · strong hits, runs hot',
+  viper: 'Sidearm · fast shots, wild aim',
+};
+
+for (const btn of document.querySelectorAll<HTMLElement>('[data-mode]')) {
+  btn.addEventListener('click', () => {
+    selectRadio('mode', btn.dataset.mode ?? 'solo');
+    syncSlotGroup('[data-mode]', btn.dataset.mode ?? 'solo');
+  });
+}
+for (const btn of document.querySelectorAll<HTMLElement>('[data-weapon]')) {
+  btn.addEventListener('click', () => {
+    const weapon = btn.dataset.weapon ?? 'onyx';
+    selectRadio('weapon', weapon);
+    syncSlotGroup('[data-weapon]', weapon);
+    const hint = document.getElementById('weaponHint');
+    if (hint) hint.textContent = WEAPON_HINTS[weapon] ?? '';
+  });
+}
+// Default landing state: AR team battle selected, matching the slot UI.
+selectRadio('mode', 'mp');
+syncSlotGroup('[data-mode]', 'mp');
+syncSlotGroup('[data-weapon]', 'onyx');
+
+$('quickPrivateBtn').addEventListener('click', () => {
+  selectRadio('mode', 'mp');
+  syncSlotGroup('[data-mode]', 'mp');
+  mpPanel.hidden = false;
+  $('mpPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (!state.session?.connected) void connectMultiplayer('create');
+});
+$('quickSoloBtn').addEventListener('click', () => {
+  selectRadio('mode', 'solo');
+  syncSlotGroup('[data-mode]', 'solo');
+  void beginMatch();
+});
+
+// Blurred live camera backdrop: first tap anywhere in the lobby asks for
+// the camera (same stream is reused in-game).
+window.addEventListener(
+  'pointerdown',
+  () => {
+    if (!lobby.hidden) void startLobbyPreview();
+  },
+  { once: true },
+);
+
 $('markerBtn').addEventListener('click', () => void showMyMarker());
 $('markerCloseBtn').addEventListener('click', () => {
   $('markerOverlay').hidden = true;
@@ -1146,4 +1330,5 @@ $('markerCloseBtn').addEventListener('click', () => {
 };
 
 renderBestScores();
+renderMissions();
 resizeCanvas();
