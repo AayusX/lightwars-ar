@@ -30,6 +30,45 @@
         </label>
 
         <fieldset class="weapons">
+          <legend>Game mode</legend>
+          <label class="weapon">
+            <input type="radio" name="mode" value="solo" checked />
+            <span class="weapon__name">Solo — drone waves</span>
+            <span class="weapon__stats">Practice against AI drones in your room</span>
+          </label>
+          <label class="weapon">
+            <input type="radio" name="mode" value="mp" />
+            <span class="weapon__name">Multiplayer — same Wi-Fi</span>
+            <span class="weapon__stats">Friends appear in your arena. Shoot them, their health drops.</span>
+          </label>
+        </fieldset>
+
+        <div id="mpPanel" class="mp-panel" hidden>
+          <label class="field">
+            <span>Relay server (run <code>npm run server</code> on your Wi-Fi computer)</span>
+            <input id="serverUrl" type="text" inputmode="url" autocomplete="off" />
+          </label>
+          <div class="mp-row">
+            <button id="createRoomBtn" class="ghost-btn" type="button">Create room</button>
+            <label class="mp-code">
+              <span class="sr-only">Room code</span>
+              <input id="roomCode" type="text" maxlength="4" placeholder="CODE" autocomplete="off" />
+            </label>
+            <button id="joinRoomBtn" class="ghost-btn" type="button">Join</button>
+          </div>
+          <label class="toggle">
+            <input id="evenFooting" type="checkbox" />
+            <span><strong>Even Footing</strong> — everyone uses identical damage (host lobby rule)</span>
+          </label>
+          <p id="mpStatus" class="mp-status" aria-live="polite">Not connected. Create a room and share the code, or join a friend's.</p>
+          <p class="fineprint">
+            Rules of the real arena: stand still and turn — no running with
+            the camera up. Shots you land drop your friend's health on
+            <em>their</em> phone, live.
+          </p>
+        </div>
+
+        <fieldset class="weapons">
           <legend>Starter blaster</legend>
           <label class="weapon">
             <input type="radio" name="weapon" value="onyx" checked />
@@ -88,6 +127,8 @@
             <button id="quitBtn" class="icon-btn" type="button">Quit</button>
           </div>
         </div>
+
+        <div class="players-hud" id="playersHud" hidden></div>
 
         <div class="tagcard" id="tagCard" hidden>
           <span class="tagcard__kicker">Tagged by</span>

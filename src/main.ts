@@ -13,6 +13,13 @@ import {
   type DroneSpec,
   type WeaponSpec,
 } from './game/logic';
+import {
+  isServerMessage,
+  playerMarkerRadius,
+  swayAnchor,
+  type ClientMessage,
+  type RemotePlayer,
+} from './game/multiplayer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -85,6 +92,13 @@ const state = {
   lastTs: 0,
   spawnQueue: [] as DroneSpec[],
   nextSpawnAt: 0,
+  mode: 'solo' as 'solo' | 'mp',
+  ws: null as WebSocket | null,
+  myId: '',
+  roomCode: '',
+  players: new Map<string, RemotePlayer>(),
+  lastSyncAt: 0,
+  evenFooting: false,
 };
 
 let audioCtx: AudioContext | null = null;
@@ -138,7 +152,7 @@ function showBanner(text: string, ms = 1800) {
 }
 
 function refreshHud() {
-  waveLabel.textContent = String(Math.max(state.wave, 1));
+  waveLabel.textContent = state.mode === 'mp' ? 'VS' : String(Math.max(state.wave, 1));
   scoreLabel.textContent = String(state.score);
   hpBar.style.width = `${Math.max(state.hp, 0)}%`;
   hpBar.classList.toggle('low', state.hp <= 30);
@@ -190,6 +204,168 @@ function droneScreenPos(d: Drone, w: number, h: number) {
   return { x: p.x, y: p.y + bounce, r: d.spec.radius * w };
 }
 
+/* ---------- multiplayer (same-WiFi relay) ---------- */
+
+function mpSend(message: ClientMessage) {
+  if (state.ws?.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify(message));
+  }
+}
+
+function mpStatus(text: string) {
+  const el = document.getElementById('mpStatus');
+  if (el) el.textContent = text;
+}
+
+function playerColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  const palette = ['#ff9a4d', '#9a7bc8', '#7dbb6a', '#5ab0d6', '#e5c84d', '#e5789a'];
+  return palette[hash % palette.length];
+}
+
+function renderPlayersHud() {
+  const hud = $('playersHud');
+  hud.hidden = state.mode !== 'mp';
+  if (hud.hidden) return;
+  const chips: string[] = [];
+  for (const p of state.players.values()) {
+    const me = p.id === state.myId;
+    chips.push(
+      `<span class="player-chip${p.alive ? '' : ' player-chip--out'}">` +
+        `<span class="player-chip__dot" style="background:${playerColor(p.id)}"></span>` +
+        `${escapeHtml(p.name)}${me ? ' (you)' : ''} <span class="player-chip__hp">${p.hp}</span></span>`,
+    );
+  }
+  hud.innerHTML = chips.join('');
+}
+
+function handleServerMessage(msg: ReturnType<typeof JSON.parse>) {
+  if (!isServerMessage(msg)) return;
+  switch (msg.t) {
+    case 'room': {
+      state.myId = msg.id;
+      state.roomCode = msg.code;
+      state.evenFooting = msg.evenFooting;
+      mpStatus(
+        `Room ${msg.code} — share this code. ${msg.evenFooting ? 'Even Footing ON: equal damage for everyone.' : ''} Press "Enter the arena" when everyone is in.`,
+      );
+      break;
+    }
+    case 'players': {
+      state.players = new Map(msg.players.map((p) => [p.id, p]));
+      state.evenFooting = msg.evenFooting;
+      const me = state.players.get(state.myId);
+      if (me) {
+        state.hp = me.hp;
+        state.score = me.score;
+      }
+      renderPlayersHud();
+      refreshHud();
+      break;
+    }
+    case 'pos': {
+      const p = state.players.get(msg.id);
+      if (p) {
+        p.ax = msg.ax;
+        p.ay = msg.ay;
+      }
+      break;
+    }
+    case 'hit': {
+      if (msg.targetId === state.myId) {
+        state.damageAlpha = 0.6;
+        sfx.hurt();
+        tagCardName.textContent = msg.shooterName;
+        tagCard.hidden = false;
+        window.setTimeout(() => {
+          tagCard.hidden = true;
+        }, 1200);
+      }
+      if (msg.shooterId === state.myId) sfx.hit();
+      break;
+    }
+    case 'elim': {
+      showBanner(
+        msg.killerId === state.myId
+          ? `You tagged out ${msg.victimName}`
+          : msg.victimId === state.myId
+            ? `Tagged out by ${msg.killerName} — respawning…`
+            : `${msg.killerName} tagged out ${msg.victimName}`,
+        2000,
+      );
+      break;
+    }
+    case 'respawn': {
+      if (msg.id === state.myId) showBanner('Back in — good hunting', 1400);
+      break;
+    }
+    case 'tactical': {
+      if (msg.fromId !== state.myId && msg.kind === 'flash') state.flashAlpha = 0.35;
+      break;
+    }
+    case 'error': {
+      mpStatus(msg.message);
+      break;
+    }
+  }
+}
+
+function connectMultiplayer(kind: 'create' | 'join') {
+  const name = $<HTMLInputElement>('playerName').value.trim() || 'AayusX';
+  const chosen = document.querySelector<HTMLInputElement>('input[name="weapon"]:checked');
+  const weapon = chosen?.value ?? 'onyx';
+  const url = $<HTMLInputElement>('serverUrl').value.trim() || `ws://${location.hostname || 'localhost'}:8787`;
+  state.ws?.close();
+  mpStatus(`Connecting to ${url} …`);
+  const ws = new WebSocket(url);
+  state.ws = ws;
+  ws.addEventListener('open', () => {
+    if (kind === 'create') {
+      mpSend({
+        t: 'create',
+        name: name.slice(0, 16),
+        weapon,
+        evenFooting: $<HTMLInputElement>('evenFooting').checked,
+      });
+    } else {
+      const code = $<HTMLInputElement>('roomCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      if (code.length !== 4) {
+        mpStatus('Enter the 4-letter room code first.');
+        ws.close();
+        return;
+      }
+      mpSend({ t: 'join', code, name: name.slice(0, 16), weapon });
+    }
+  });
+  ws.addEventListener('message', (event) => {
+    try {
+      handleServerMessage(JSON.parse(String(event.data)));
+    } catch {
+      /* ignore malformed frames */
+    }
+  });
+  ws.addEventListener('close', () => {
+    if (state.ws === ws) {
+      state.ws = null;
+      state.myId = '';
+      state.roomCode = '';
+      state.players.clear();
+      mpStatus('Disconnected from relay. Tap Create or Join to reconnect.');
+      renderPlayersHud();
+    }
+  });
+  ws.addEventListener('error', () => {
+    mpStatus(`Could not reach the relay at ${url}. Is "npm run server" running on that computer?`);
+  });
+}
+
+function playerSeed(id: string): number {
+  let hash = 7;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 33 + id.charCodeAt(i)) >>> 0;
+  return hash % 1000;
+}
+
 function shoot() {
   const now = performance.now();
   if (!state.running || state.paused) return;
@@ -217,6 +393,21 @@ function shoot() {
     born: now,
     life: 130,
   });
+
+  if (state.mode === 'mp') {
+    // The relay applies damage authoritatively; we just report the hit.
+    for (const p of state.players.values()) {
+      if (p.id === state.myId || !p.alive) continue;
+      const sway = swayAnchor(p.ax, p.ay, playerSeed(p.id), now);
+      const pos = projectAnchor(sway.ax, sway.ay, w, h, state.tiltX, state.tiltY);
+      if (isHit(aimX, aimY, { x: pos.x, y: pos.y, r: playerMarkerRadius(w) })) {
+        mpSend({ t: 'shot', targetId: p.id });
+        break;
+      }
+    }
+    refreshHud();
+    return;
+  }
 
   // Topmost (last spawned, unspawned excluded) drone under the crosshair.
   for (let i = state.drones.length - 1; i >= 0; i -= 1) {
@@ -271,6 +462,18 @@ function update(dt: number) {
   state.damageAlpha = Math.max(0, state.damageAlpha - dt * 1.4);
   fireBtn.disabled = isOverheated(state.heat);
 
+  if (state.mode === 'mp') {
+    // Stand-still model: my marker drifts gently with my aim sway and is
+    // relayed to the room ~8x/sec so friends see me in their arena.
+    if (now - state.lastSyncAt > 120) {
+      state.lastSyncAt = now;
+      const sway = swayAnchor(0.5 + (state.aimX - 0.5) * 0.24, 0.45 + (state.aimY - 0.5) * 0.16, 5, now);
+      mpSend({ t: 'state', ax: sway.ax, ay: sway.ay });
+    }
+    heatBar.style.width = `${state.heat}%`;
+    return;
+  }
+
   if (state.spawnQueue.length > 0 && now >= state.nextSpawnAt) {
     const spec = state.spawnQueue.shift()!;
     spawnDrone(spec, state.drones.length + (spec.boss ? 90 : 0));
@@ -323,6 +526,54 @@ function draw(now: number) {
   const w = window.innerWidth;
   const h = window.innerHeight;
   ctx.clearRect(0, 0, w, h);
+
+  if (state.mode === 'mp') {
+    for (const p of state.players.values()) {
+      if (p.id === state.myId) continue;
+      const sway = swayAnchor(p.ax, p.ay, playerSeed(p.id), now);
+      const pos = projectAnchor(sway.ax, sway.ay, w, h, state.tiltX, state.tiltY);
+      const r = playerMarkerRadius(w);
+      if (pos.x < -r || pos.x > w + r || pos.y < -r || pos.y > h + r) continue;
+      ctx.save();
+      ctx.globalAlpha = p.alive ? 1 : 0.35;
+      const grad = ctx.createRadialGradient(pos.x - r * 0.3, pos.y - r * 0.3, r * 0.2, pos.x, pos.y, r);
+      grad.addColorStop(0, '#4a3a44');
+      grad.addColorStop(1, '#171113');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = playerColor(p.id);
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      // face: two eyes + visor
+      ctx.fillStyle = '#f6efe7';
+      ctx.beginPath();
+      ctx.arc(pos.x - r * 0.32, pos.y - r * 0.08, r * 0.11, 0, Math.PI * 2);
+      ctx.arc(pos.x + r * 0.32, pos.y - r * 0.08, r * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = playerColor(p.id);
+      ctx.lineWidth = Math.max(2, r * 0.07);
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y + r * 0.18, r * 0.34, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+      // name + live health bar (synced from the relay)
+      ctx.fillStyle = '#f6efe7';
+      ctx.font = `700 ${Math.max(12, r * 0.42)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(p.name, pos.x, pos.y - r - 22);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(pos.x - r, pos.y - r - 14, r * 2, 7);
+      ctx.fillStyle = p.hp > 35 ? '#a8d98a' : '#e5484d';
+      ctx.fillRect(pos.x - r, pos.y - r - 14, (r * 2 * Math.max(p.hp, 0)) / 100, 7);
+      if (!p.alive) {
+        ctx.fillStyle = '#fff7ee';
+        ctx.font = `800 ${Math.max(11, r * 0.36)}px system-ui, sans-serif`;
+        ctx.fillText('TAGGED OUT', pos.x, pos.y + r + 20);
+      }
+      ctx.restore();
+    }
+  }
 
   // Beams under drones? No — drones first, beams on top.
   for (const d of state.drones) {
@@ -536,6 +787,12 @@ async function beginMatch() {
   state.playerName = name.slice(0, 16);
   const chosen = document.querySelector<HTMLInputElement>('input[name="weapon"]:checked');
   state.weapon = WEAPONS[(chosen?.value as keyof typeof WEAPONS) ?? 'onyx'];
+  const modeInput = document.querySelector<HTMLInputElement>('input[name="mode"]:checked');
+  state.mode = modeInput?.value === 'mp' ? 'mp' : 'solo';
+  if (state.mode === 'mp' && (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.myId)) {
+    mpStatus('Connect to a room first (Create room or Join), then enter the arena.');
+    return;
+  }
   resetMatchState();
 
   lobby.hidden = true;
@@ -549,7 +806,16 @@ async function beginMatch() {
   state.running = true;
   state.paused = false;
   pausedOverlay.hidden = true;
-  startWave(1);
+  if (state.mode === 'mp') {
+    const me = state.players.get(state.myId);
+    state.hp = me?.hp ?? 100;
+    state.score = me?.score ?? 0;
+    waveLabel.textContent = 'VS';
+    showBanner(state.evenFooting ? 'EVEN FOOTING — EQUAL DAMAGE' : 'FRIENDLY FIRE ON', 1800);
+    renderPlayersHud();
+  } else {
+    startWave(1);
+  }
   refreshHud();
   state.lastTs = performance.now();
   cancelAnimationFrame(state.raf);
@@ -559,6 +825,8 @@ async function beginMatch() {
 function endToLobby() {
   state.running = false;
   cancelAnimationFrame(state.raf);
+  state.ws?.close();
+  state.ws = null;
   stopCamera();
   gameScreen.hidden = true;
   endScreen.hidden = true;
@@ -654,6 +922,7 @@ function useFlash() {
   state.flashCharges -= 1;
   state.flashAlpha = 0.95;
   for (const d of state.drones) d.stunLeft = TACTICALS.flashStunSec;
+  if (state.mode === 'mp') mpSend({ t: 'tactical', kind: 'flash' });
   beep(1200, 900, 0.2, 'sine', 0.06);
   refreshHud();
 }
@@ -662,6 +931,7 @@ function useSmoke() {
   if (!state.running || state.paused || state.smokeCharges <= 0) return;
   state.smokeCharges -= 1;
   state.smokeLeft = TACTICALS.smokeSec;
+  if (state.mode === 'mp') mpSend({ t: 'tactical', kind: 'smoke' });
   refreshHud();
 }
 
@@ -669,6 +939,7 @@ function useCool() {
   if (!state.running || state.paused || state.coolCharges <= 0) return;
   state.coolCharges -= 1;
   state.heat = 0;
+  if (state.mode === 'mp') mpSend({ t: 'tactical', kind: 'cool' });
   refreshHud();
 }
 
@@ -687,6 +958,29 @@ $('soundBtn').addEventListener('click', (event) => {
   btn.textContent = state.sound ? 'Sound on' : 'Sound off';
   btn.setAttribute('aria-pressed', String(state.sound));
 });
+
+/* ---------- lobby wiring ---------- */
+
+const mpPanel = $('mpPanel');
+const serverInput = $<HTMLInputElement>('serverUrl');
+serverInput.value = `ws://${location.hostname || 'localhost'}:8787`;
+
+for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="mode"]')) {
+  radio.addEventListener('change', () => {
+    mpPanel.hidden = radio.value !== 'mp' || !radio.checked;
+  });
+}
+
+$('createRoomBtn').addEventListener('click', () => connectMultiplayer('create'));
+$('joinRoomBtn').addEventListener('click', () => connectMultiplayer('join'));
+
+// Small debug/readout hook (used by automated play-tests; harmless in prod).
+(window as unknown as { __lightWars?: unknown }).__lightWars = {
+  players: () => [...state.players.values()],
+  mode: () => state.mode,
+  roomCode: () => state.roomCode,
+  myHp: () => state.hp,
+};
 
 renderBestScores();
 resizeCanvas();

@@ -6,7 +6,7 @@ headsets, or external hardware. This is an independent, lightweight web
 implementation inspired by that concept, engineered to run smoothly on
 **even 2 GB RAM phones**.
 
-> Status: playable solo prototype (v0.1). Multiplayer is roadmap, see below.
+> Status: playable solo + same-Wi-Fi multiplayer (v0.2).
 
 ## Play it
 
@@ -20,6 +20,26 @@ npm test        # pure game-rule tests
 Camera access needs a secure context: `localhost` works on desktop, phones
 need HTTPS (any static host, or `npx vite --host` behind a tunnel). Without
 camera permission the game still runs on a practice backdrop.
+
+## Multiplayer (same Wi-Fi)
+
+1. On the computer everyone trusts, run `npm run server` (tiny relay on
+   port 8787, no internet needed).
+2. Each player opens the game page on their phone, picks
+   **Multiplayer**, sets the relay address to that computer
+   (e.g. `ws://192.168.1.10:8787`).
+3. One player taps **Create room** (optionally enabling
+   **Even Footing** — identical damage for everyone, the reference game's
+   lobby rule) and shares the 4-letter code. Friends tap **Join** with it.
+4. Everyone taps **Enter the arena**. Friends appear as named targets with
+   live health bars in your camera view. Land a shot and their health
+   drops on *their* phone immediately — the relay is authoritative for
+   damage, eliminations (150 pts), and 5-second respawns. Up to 6 players.
+
+Arena rules follow the reference game: **stand still and turn** (markers
+sway gently; there is no running with the camera up), auto-refilling
+heat instead of ammo pickups, and a private room — play at home, not in
+public spaces.
 
 ## How it plays
 
@@ -67,11 +87,12 @@ tests/logic.test.ts rule tests (node, no DOM)
 
 ## Roadmap
 
-1. **v0.2 — body targets:** opt-in lightweight pose detection (lazy-loaded,
+1. **v0.3 — body targets:** opt-in lightweight pose detection (lazy-loaded,
    capability-gated, off by default on ≤2 GB devices) so friends become
-   targets the same way drones are now.
-2. **v0.3 — local multiplayer:** room-code lobbies over WebRTC data channels
-   (free-for-all up to 4, then 3v3) syncing health/hits/timers; no server.
+   targets the same way drones are now; bystanders lock the trigger, like
+   the reference solo mode.
+2. **v0.4 — serverless sync:** WebRTC data channels with manual/QR pairing
+   so rooms work without running the relay; teams (3v3) on top of rooms.
 3. **v0.4 — depth cover:** manual "scan the room" calibration that marks
    walls/furniture zones where shots are blocked.
 4. **Gunsmith-lite:** unlockable blasters (23 in the reference game) as pure
