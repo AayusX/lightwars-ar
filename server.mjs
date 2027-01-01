@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { Server } from 'socket.io';
 
 const PORT = Number(process.env.PORT || 8787);
-const WEAPON_DAMAGE = { onyx: 34, viper: 22 };
+const WEAPON_DAMAGE = { onyx: 34, viper: 22, raptor: 44 };
 const EVEN_FOOTING_DAMAGE = 25;
 const MAX_PLAYERS = 6;
 const RESPAWN_MS = 5000;
@@ -112,7 +112,7 @@ io.on('connection', (socket) => {
     const player = {
       id: sock.id,
       name: String(name || 'Player').slice(0, 16),
-      weapon: weapon === 'viper' ? 'viper' : 'onyx',
+      weapon: weapon === 'viper' || weapon === 'raptor' ? weapon : 'onyx',
       team,
       hp: 100,
       alive: true,

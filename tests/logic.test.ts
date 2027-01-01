@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   applyShot,
   canFire,
+  consumeAmmo,
   coolDown,
+  createAmmo,
+  finishReload,
   isHit,
   isOverheated,
+  isReloading,
   projectAnchor,
   seededRandom,
+  startReload,
   waveComposition,
   WEAPONS,
 } from '../src/game/logic';
@@ -31,6 +36,34 @@ describe('weapons & heat', () => {
     expect(coolDown(10, WEAPONS.onyx, 5)).toBe(0);
     expect(canFire(0, 1000, 1100, WEAPONS.onyx)).toBe(false);
     expect(canFire(0, 1000, 1300, WEAPONS.onyx)).toBe(true);
+  });
+});
+
+describe('ammo & reloads', () => {
+  it('ships three guns with distinct magazines', () => {
+    expect(WEAPONS.onyx.magazine).toBe(12);
+    expect(WEAPONS.viper.magazine).toBe(30);
+    expect(WEAPONS.raptor.magazine).toBe(8);
+    expect(WEAPONS.raptor.damage).toBeGreaterThan(WEAPONS.onyx.damage);
+  });
+
+  it('spends rounds, blocks fire at zero, and reloads over time', () => {
+    const weapon = WEAPONS.raptor;
+    const ammo = createAmmo(weapon);
+    expect(ammo.rounds).toBe(8);
+    for (let i = 0; i < 8; i += 1) expect(consumeAmmo(ammo, i * 400)).toBe(true);
+    expect(consumeAmmo(ammo, 9999)).toBe(false);
+    const end = startReload(ammo, weapon, 10000);
+    expect(end).toBe(10000 + weapon.reloadMs);
+    expect(isReloading(ammo, 11000)).toBe(true);
+    expect(finishReload(ammo, weapon, 11000)).toBe(false);
+    expect(finishReload(ammo, weapon, end)).toBe(true);
+    expect(ammo.rounds).toBe(weapon.magazine);
+  });
+
+  it('refuses to reload a full magazine', () => {
+    const ammo = createAmmo(WEAPONS.onyx);
+    expect(startReload(ammo, WEAPONS.onyx, 0)).toBe(0);
   });
 });
 

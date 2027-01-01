@@ -4,7 +4,12 @@ import {
   WEAPONS,
   applyShot,
   canFire,
+  consumeAmmo,
   coolDown,
+  createAmmo,
+  finishReload,
+  isReloading,
+  startReload as startReloadAmmo,
   isHit,
   isOverheated,
   projectAnchor,
@@ -109,6 +114,7 @@ const state = {
   scanner: null as MarkerScanner | null,
   tracked: new Map<string, { point: ScreenPoint; widthPx: number; lastSeenAt: number }>(),
   lobbyStream: null as MediaStream | null,
+  ammo: createAmmo(WEAPONS.onyx),
 };
 
 let audioCtx: AudioContext | null = null;
@@ -133,8 +139,54 @@ function beep(freqFrom: number, freqTo: number, dur: number, type: OscillatorTyp
   }
 }
 
+let noiseBuffer: AudioBuffer | null = null;
+
+/** Short filtered noise burst — the body of a synthesized gunshot/click. */
+function noiseBurst(dur = 0.09, freq = 2000, gain = 0.1) {
+  if (!state.sound) return;
+  try {
+    audioCtx ??= new AudioContext();
+    if (!noiseBuffer) {
+      const len = Math.floor(audioCtx.sampleRate * 0.3);
+      noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+    }
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = freq;
+    const g = audioCtx.createGain();
+    const t0 = audioCtx.currentTime;
+    g.gain.setValueAtTime(gain, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(filter).connect(g).connect(audioCtx.destination);
+    src.start(t0);
+    src.stop(t0 + dur);
+  } catch {
+    /* optional */
+  }
+}
+
 const sfx = {
-  shot: () => beep(880, 140, 0.12, 'square', 0.06),
+  shot: () => {
+    beep(720, 90, 0.11, 'square', 0.05);
+    noiseBurst(0.09, 2400, 0.11);
+  },
+  dry: () => beep(900, 650, 0.045, 'square', 0.04),
+  reloadOut: () => {
+    noiseBurst(0.05, 3200, 0.07);
+    beep(320, 170, 0.05, 'square', 0.04);
+  },
+  reloadIn: () => {
+    noiseBurst(0.05, 2200, 0.08);
+    beep(240, 140, 0.05, 'square', 0.04);
+  },
+  rack: () => {
+    noiseBurst(0.07, 1400, 0.12);
+    beep(520, 160, 0.08, 'square', 0.05);
+  },
   hit: () => beep(520, 300, 0.07, 'triangle', 0.05),
   down: () => beep(300, 40, 0.28, 'sawtooth', 0.07),
   hurt: () => beep(160, 70, 0.18, 'sawtooth', 0.08),
@@ -168,7 +220,18 @@ function refreshHud() {
   hpBar.style.width = `${Math.max(state.hp, 0)}%`;
   hpBar.classList.toggle('low', state.hp <= 30);
   heatBar.style.width = `${state.heat}%`;
-  fireBtn.disabled = isOverheated(state.heat) || state.paused || !state.running;
+  fireBtn.disabled =
+    isOverheated(state.heat) || state.paused || !state.running || isReloading(state.ammo, performance.now());
+  const ammoLabel = document.getElementById('ammoLabel');
+  if (ammoLabel) ammoLabel.textContent = String(state.ammo.rounds);
+  const ammoState = document.getElementById('ammoState');
+  if (ammoState) {
+    ammoState.textContent = isReloading(state.ammo, performance.now())
+      ? 'RELOADING'
+      : state.ammo.rounds === 0
+        ? 'EMPTY — RELOAD'
+        : '';
+  }
   const setCount = (id: string, n: number) => {
     const el = document.getElementById(id);
     if (el) el.textContent = String(n);
@@ -388,16 +451,48 @@ function playerSeed(id: string): number {
   return hash % 1000;
 }
 
+function finishReloadIfDone() {
+  if (finishReload(state.ammo, state.weapon, performance.now())) {
+    document.querySelector('.blaster')?.classList.remove('is-reloading');
+    refreshHud();
+  }
+}
+
+function startReload() {
+  if (!state.running || state.paused) return;
+  const now = performance.now();
+  const end = startReloadAmmo(state.ammo, state.weapon, now);
+  if (!end) return;
+  document.querySelector('.blaster')?.classList.add('is-reloading');
+  sfx.reloadOut();
+  window.setTimeout(() => sfx.reloadIn(), state.weapon.reloadMs * 0.55);
+  window.setTimeout(() => sfx.rack(), state.weapon.reloadMs * 0.85);
+  refreshHud();
+}
+
 function shoot() {
   const now = performance.now();
   if (!state.running || state.paused) return;
+  if (isReloading(state.ammo, now)) {
+    sfx.dry();
+    return;
+  }
+  if (state.ammo.rounds <= 0) {
+    sfx.dry();
+    startReload();
+    return;
+  }
   if (!canFire(state.heat, state.lastShotAt, now, state.weapon)) {
     if (isOverheated(state.heat)) beep(120, 90, 0.08, 'square', 0.04);
     return;
   }
+  if (!consumeAmmo(state.ammo, now)) return;
   state.lastShotAt = now;
   state.heat = applyShot(state.heat, state.weapon);
   sfx.shot();
+  if (state.ammo.rounds === 0) {
+    window.setTimeout(() => startReload(), 380);
+  }
 
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -488,11 +583,13 @@ function enemyShoot(d: Drone) {
 
 function update(dt: number) {
   const now = performance.now();
+  finishReloadIfDone();
   state.heat = coolDown(state.heat, state.weapon, dt);
   state.smokeLeft = Math.max(0, state.smokeLeft - dt);
   state.flashAlpha = Math.max(0, state.flashAlpha - dt * 3);
   state.damageAlpha = Math.max(0, state.damageAlpha - dt * 1.4);
-  fireBtn.disabled = isOverheated(state.heat);
+  fireBtn.disabled =
+    isOverheated(state.heat) || state.paused || !state.running || isReloading(state.ammo, now);
 
   if (state.mode === 'mp') {
     // Stand-still model: my marker drifts gently with my aim sway and is
@@ -881,6 +978,8 @@ function resetMatchState() {
   state.damageAlpha = 0;
   state.betweenWaves = false;
   state.lastShotAt = 0;
+  state.ammo = createAmmo(state.weapon);
+  document.querySelector('.blaster')?.classList.remove('is-reloading');
 }
 
 /* ---------- AR layer (Three.js characters over the camera) ---------- */
@@ -990,6 +1089,14 @@ async function beginMatch() {
   document.body.style.overflow = 'hidden';
   resizeCanvas();
   await requestOrientationPermission();
+  // Landscape is the intended side-hold grip; lock it where the browser
+  // allows (Android Chrome fullscreen contexts). Failure is fine.
+  try {
+    const orient = screen.orientation as unknown as { lock?: (value: string) => Promise<void> };
+    await orient.lock?.('landscape');
+  } catch {
+    /* unsupported without fullscreen — the CSS landscape layout still applies */
+  }
   await startCamera();
 
   state.running = true;
@@ -1085,6 +1192,7 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     if (state.running && !state.paused) shoot();
   }
+  if (event.key === 'r' || event.key === 'R') startReload();
   if (event.key === '1') useFlash();
   if (event.key === '2') useSmoke();
   if (event.key === '3') useCool();
@@ -1140,6 +1248,7 @@ function useCool() {
   refreshHud();
 }
 
+$('reloadBtn').addEventListener('click', startReload);
 $('flashBtn').addEventListener('click', useFlash);
 $('smokeBtn').addEventListener('click', useSmoke);
 $('coolBtn').addEventListener('click', useCool);
@@ -1269,8 +1378,9 @@ function syncSlotGroup(selector: string, activeValue: string) {
 }
 
 const WEAPON_HINTS: Record<string, string> = {
-  onyx: 'Heavy pistol · strong hits, runs hot',
-  viper: 'Sidearm · fast shots, wild aim',
+  onyx: 'Heavy pistol · 12 rounds · runs hot',
+  viper: 'SMG · 30 rounds · wild aim',
+  raptor: 'Rifle · 8 rounds · heavy hits',
 };
 
 for (const btn of document.querySelectorAll<HTMLElement>('[data-mode]')) {

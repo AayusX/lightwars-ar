@@ -18,6 +18,14 @@
       <!-- Lobby -->
       <section id="lobby" class="screen screen--lobby">
         <video id="lobbyCam" class="lobby-cam" autoplay playsinline muted aria-hidden="true"></video>
+        <img
+          class="lobby-photo"
+          src="https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=1600&q=70"
+          alt=""
+          aria-hidden="true"
+          loading="eager"
+          onerror="this.remove()"
+        />
         <div class="lobby-bg" aria-hidden="true"></div>
 
         <div class="lobby-shell">
@@ -62,6 +70,7 @@
               <div class="slot__choice" role="group" aria-label="Starter blaster">
                 <button type="button" class="slot__btn is-selected" data-weapon="onyx">Onyx</button>
                 <button type="button" class="slot__btn" data-weapon="viper">Viper</button>
+                <button type="button" class="slot__btn" data-weapon="raptor">Raptor</button>
               </div>
               <span class="slot__hint" id="weaponHint">Heavy pistol · strong hits, runs hot</span>
             </div>
@@ -129,7 +138,57 @@
                 <span class="weapon__name">Viper</span>
                 <span class="weapon__stats">Sidearm · fast shots, wild aim</span>
               </label>
+              <label class="weapon">
+                <input type="radio" name="weapon" value="raptor" />
+                <span class="weapon__name">Raptor</span>
+                <span class="weapon__stats">Rifle · heavy hits, small magazine</span>
+              </label>
             </fieldset>
+
+            <section class="gun-gallery" aria-label="Blaster locker">
+              <div class="gun-card">
+                <svg class="gun-art" viewBox="0 0 320 140" role="img" aria-label="Onyx pistol illustration">
+                  <rect x="30" y="52" width="190" height="26" rx="8" fill="#2b2226" stroke="rgba(244,239,232,.35)" />
+                  <rect x="205" y="60" width="82" height="12" rx="6" fill="#171113" stroke="rgba(244,239,232,.35)" />
+                  <rect x="52" y="38" width="54" height="16" rx="5" fill="#171113" />
+                  <rect x="120" y="40" width="10" height="12" rx="3" fill="#e86a1e" />
+                  <path d="M70 78 L92 78 L84 128 L58 128 Z" fill="#211a1e" stroke="rgba(244,239,232,.3)" />
+                  <rect x="150" y="78" width="34" height="20" rx="4" fill="#e86a1e" opacity="0.85" />
+                  <rect x="38" y="58" width="20" height="8" rx="3" fill="#3a2b33" />
+                </svg>
+                <strong>Onyx</strong>
+                <span>Pistol · 12 rounds · 34 dmg · 1.5s reload</span>
+                <button type="button" class="gun-card__btn is-selected" data-weapon="onyx">Equip Onyx</button>
+              </div>
+              <div class="gun-card">
+                <svg class="gun-art" viewBox="0 0 320 140" role="img" aria-label="Viper SMG illustration">
+                  <rect x="36" y="50" width="210" height="24" rx="8" fill="#2b2226" stroke="rgba(244,239,232,.35)" />
+                  <rect x="238" y="58" width="62" height="10" rx="5" fill="#171113" stroke="rgba(244,239,232,.35)" />
+                  <rect x="60" y="34" width="70" height="18" rx="5" fill="#171113" />
+                  <rect x="150" y="36" width="26" height="14" rx="4" fill="#9a7bc8" opacity="0.9" />
+                  <path d="M96 74 L118 74 L112 126 L88 126 Z" fill="#211a1e" stroke="rgba(244,239,232,.3)" />
+                  <rect x="170" y="74" width="16" height="38" rx="4" fill="#171113" stroke="rgba(244,239,232,.25)" />
+                  <rect x="40" y="44" width="16" height="20" rx="4" fill="#3a2b33" />
+                </svg>
+                <strong>Viper</strong>
+                <span>SMG · 30 rounds · 22 dmg · 1.9s reload</span>
+                <button type="button" class="gun-card__btn" data-weapon="viper">Equip Viper</button>
+              </div>
+              <div class="gun-card">
+                <svg class="gun-art" viewBox="0 0 320 140" role="img" aria-label="Raptor rifle illustration">
+                  <rect x="24" y="52" width="230" height="24" rx="8" fill="#2b2226" stroke="rgba(244,239,232,.35)" />
+                  <rect x="246" y="60" width="58" height="10" rx="5" fill="#171113" stroke="rgba(244,239,232,.35)" />
+                  <rect x="54" y="34" width="80" height="20" rx="5" fill="#171113" />
+                  <rect x="150" y="40" width="44" height="26" rx="5" fill="#e86a1e" opacity="0.85" />
+                  <path d="M84 76 L108 76 L100 124 L74 124 Z" fill="#211a1e" stroke="rgba(244,239,232,.3)" />
+                  <rect x="196" y="42" width="8" height="12" rx="3" fill="#3a2b33" />
+                  <rect x="28" y="58" width="18" height="8" rx="3" fill="#3a2b33" />
+                </svg>
+                <strong>Raptor</strong>
+                <span>Rifle · 8 rounds · 44 dmg · 2.3s reload</span>
+                <button type="button" class="gun-card__btn" data-weapon="raptor">Equip Raptor</button>
+              </div>
+            </section>
 
             <label class="toggle">
               <input id="useCamera" type="checkbox" checked />
@@ -168,8 +227,12 @@
           </div>
 
           <footer class="lobby-foot">
+            <a class="linkedin-btn" href="https://www.linkedin.com/in/aayush-bhandari-432093353/" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M20.45 20.45h-3.55v-5.57c0-1.33-.03-3.04-1.85-3.04-1.86 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.47-.9 1.63-1.85 3.36-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12zM7.12 20.45H3.55V9h3.57v11.45z"/></svg>
+              LinkedIn
+            </a>
             <a class="community-link" href="https://www.reddit.com/r/AgentBloom/" target="_blank" rel="noopener noreferrer">
-              Join the community — r/AgentBloom
+              r/AgentBloom community
             </a>
             <nav class="lobby-foot__links" aria-label="Footer">
               <a href="https://github.com/AayusX/lightwars-ar" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -224,7 +287,10 @@
 
         <div class="banner" id="banner" hidden></div>
 
+        <div class="rotate-hint" aria-hidden="true">Rotate your phone for a wider arena</div>
+
         <div class="tacticals">
+          <button id="reloadBtn" class="tac-btn" type="button">Reload <span id="reloadKey">R</span></button>
           <button id="markerBtn" class="tac-btn" type="button" hidden>My marker</button>
           <button id="flashBtn" class="tac-btn" type="button">Flash <span id="flashCount">2</span></button>
           <button id="smokeBtn" class="tac-btn" type="button">Smoke <span id="smokeCount">2</span></button>
@@ -233,6 +299,11 @@
 
         <div class="hud hud--bottom">
           <div class="meters">
+            <div class="ammo">
+              <strong id="ammoLabel">12</strong>
+              <span class="ammo__unit">rounds</span>
+              <span class="ammo__state" id="ammoState"></span>
+            </div>
             <div class="meter">
               <span class="meter__label">Hull</span>
               <div class="meter__track"><div id="hpBar" class="meter__fill meter__fill--hp"></div></div>

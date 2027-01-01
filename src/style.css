@@ -403,6 +403,238 @@ input:focus-visible {
   opacity: 1;
 }
 
+.lobby-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(14px) brightness(0.5) saturate(1.1);
+  transform: scale(1.06);
+}
+
+.linkedin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 8px;
+  background: #0a66c2;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 120ms ease;
+}
+
+.linkedin-btn:hover {
+  background: #004182;
+}
+
+.gun-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.gun-card {
+  background: rgba(20, 16, 18, 0.55);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.gun-art {
+  width: 100%;
+  height: auto;
+  background: #171113;
+  border-radius: 8px;
+}
+
+.gun-card strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gun-card span {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.gun-card__btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.gun-card__btn.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff7ee;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .gun-gallery {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ammo {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ammo strong {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ammo__unit {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.ammo__state {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.blaster__body {
+  transition: transform 260ms ease;
+}
+
+.blaster.is-reloading .blaster__body {
+  transform: rotate(6deg) translateY(12px);
+}
+
+.rotate-hint {
+  display: none;
+}
+
+@media (orientation: portrait) and (max-width: 640px) {
+  .rotate-hint {
+    display: block;
+    position: absolute;
+    top: calc(env(safe-area-inset-top) + 118px);
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-2);
+    background: rgba(20, 16, 18, 0.85);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px 12px;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 5;
+  }
+}
+
+/* Landscape phones: compact HUD so thumbs reach Fire and tacticals,
+   blaster sits above the bottom bar, lobby stays one-thumb friendly. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .hud {
+    padding-top: calc(env(safe-area-inset-top) + 8px);
+    padding-bottom: 8px;
+  }
+
+  .hud--bottom {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 10px);
+  }
+
+  .icon-btn {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .hud__label {
+    font-size: 12px;
+  }
+
+  .match-timer {
+    font-size: 15px;
+  }
+
+  .meters {
+    width: 152px;
+    gap: 4px;
+  }
+
+  .ammo strong {
+    font-size: 20px;
+  }
+
+  .fire-btn {
+    width: 78px;
+    height: 78px;
+    font-size: 15px;
+  }
+
+  .tacticals {
+    top: 30%;
+    right: 12px;
+    gap: 6px;
+  }
+
+  .tac-btn {
+    min-width: 88px;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .blaster {
+    bottom: calc(env(safe-area-inset-bottom) + 96px);
+    transform: translateX(-50%) scale(0.68);
+    transform-origin: bottom center;
+  }
+
+  .track-status {
+    bottom: calc(env(safe-area-inset-bottom) + 150px);
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+
+  .players-hud {
+    top: calc(env(safe-area-inset-top) + 52px);
+  }
+
+  .wordmark--hero {
+    font-size: 38px;
+  }
+
+  .slot {
+    min-height: 0;
+    padding: 10px 14px;
+  }
+
+  .cta--play {
+    min-height: 56px;
+    font-size: 22px;
+  }
+}
+
 .lobby-bg {
   position: absolute;
   inset: 0;

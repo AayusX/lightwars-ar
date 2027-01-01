@@ -5,7 +5,7 @@
  * phone must be cheap. These helpers are allocation-light and unit-tested.
  */
 
-export type WeaponId = 'onyx' | 'viper';
+export type WeaponId = 'onyx' | 'viper' | 'raptor';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -22,6 +22,10 @@ export interface WeaponSpec {
   shake: number;
   /** score per drone downed */
   bounty: number;
+  /** rounds per magazine */
+  magazine: number;
+  /** reload duration in ms */
+  reloadMs: number;
 }
 
 /** The two starter blasters, mirroring the reference game's garage. */
@@ -35,6 +39,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     fireIntervalMs: 240,
     shake: 5,
     bounty: 100,
+    magazine: 12,
+    reloadMs: 1500,
   },
   viper: {
     id: 'viper',
@@ -45,6 +51,20 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     fireIntervalMs: 130,
     shake: 9,
     bounty: 80,
+    magazine: 30,
+    reloadMs: 1900,
+  },
+  raptor: {
+    id: 'raptor',
+    name: 'Raptor',
+    damage: 44,
+    heatPerShot: 15,
+    coolPerSecond: 20,
+    fireIntervalMs: 330,
+    shake: 7,
+    bounty: 140,
+    magazine: 8,
+    reloadMs: 2300,
   },
 };
 
@@ -128,6 +148,42 @@ export function canFire(
 ): boolean {
   if (heat >= 100) return false;
   return now - lastShotAt >= weapon.fireIntervalMs;
+}
+
+/** Magazine + reload state machine (pure; the UI drives timers/sound). */
+export interface AmmoState {
+  rounds: number;
+  reloadingUntil: number;
+}
+
+export function createAmmo(weapon: WeaponSpec): AmmoState {
+  return { rounds: weapon.magazine, reloadingUntil: 0 };
+}
+
+export function isReloading(ammo: AmmoState, now: number): boolean {
+  return ammo.reloadingUntil > now;
+}
+
+/** Try to spend one round. Returns false when empty or mid-reload. */
+export function consumeAmmo(ammo: AmmoState, now: number): boolean {
+  if (isReloading(ammo, now) || ammo.rounds <= 0) return false;
+  ammo.rounds -= 1;
+  return true;
+}
+
+/** Start a reload. Returns the finish time, or 0 if already full/reloading. */
+export function startReload(ammo: AmmoState, weapon: WeaponSpec, now: number): number {
+  if (isReloading(ammo, now) || ammo.rounds >= weapon.magazine) return 0;
+  ammo.reloadingUntil = now + weapon.reloadMs;
+  return ammo.reloadingUntil;
+}
+
+/** Complete a reload whose time has come. Returns true when it completed. */
+export function finishReload(ammo: AmmoState, weapon: WeaponSpec, now: number): boolean {
+  if (!ammo.reloadingUntil || now < ammo.reloadingUntil) return false;
+  ammo.rounds = weapon.magazine;
+  ammo.reloadingUntil = 0;
+  return true;
 }
 
 export const TACTICALS = {
