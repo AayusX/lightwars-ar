@@ -1,12 +1,16 @@
-# Light Wars AR — Laser Tag Party
+# Light Wars AR — Real World Laser Tag
 
 Turn your physical room, yard, or hallway into a live-action laser tag arena
 using only your smartphone's camera and motion sensors — no infrared vests,
-headsets, or external hardware. This is an independent, lightweight web
-implementation inspired by that concept, engineered to run smoothly on
-**even 2 GB RAM phones**.
+headsets, or external hardware. The real camera feed stays visible; virtual
+3D characters, laser beams, impact particles and elimination physics are
+rendered over it, and friends are recognized by the QR marker each player
+displays. Built to stay as light as possible for **2 GB RAM phones**:
+Three.js, Socket.IO, QR scanning/generation are all lazy-loaded chunks —
+the lobby itself ships ~19 KB gzipped.
 
-> Status: playable solo + same-Wi-Fi multiplayer (v0.2).
+> Status: AR team battle prototype (v0.3) — phases 1–7 below, desktop +
+> phone tested. Solo drone waves remain as practice mode.
 
 ## Play it
 
@@ -78,26 +82,47 @@ capability-gated** module (only loads on phones that can handle it).
 ## Architecture
 
 ```
-index.html          lobby (name, blaster, podium) · game screen · end screen
-src/main.ts         engine: camera, loop, rendering, input, audio, storage
-src/style.css       all UI + blaster/HUD styling (no images)
-src/game/logic.ts   pure rules: weapons, heat, waves, hit tests, parallax
-tests/logic.test.ts rule tests (node, no DOM)
+index.html          lobby (name, mode, blaster, marker) · game screen · podium
+src/main.ts         solo engine + AR wiring: camera, loop, input, audio
+src/ar/engine.ts    Three.js scene: characters, raycast hits, bursts, cells
+src/ar/character.ts procedural 3D character rig + animations (lazy three)
+src/ar/scanner.ts   QR marker detection (BarcodeDetector / lazy jsQR)
+src/ar/session.ts   Socket.IO client session (lazy socket.io-client)
+src/game/logic.ts   pure rules: weapons, heat, drone waves, hit tests
+src/game/ar.ts      pure AR helpers: marker codec, smoothing, cell physics
+src/game/multiplayer.ts protocol types, teams, team scores
+server.mjs          Socket.IO relay: rooms, teams, validation, timer
+tests/              pure rule tests (node, no DOM)
 ```
 
-## Roadmap
+## AR implementation status (phases)
 
-1. **v0.3 — body targets:** opt-in lightweight pose detection (lazy-loaded,
-   capability-gated, off by default on ≤2 GB devices) so friends become
-   targets the same way drones are now; bystanders lock the trigger, like
-   the reference solo mode.
-2. **v0.4 — serverless sync:** WebRTC data channels with manual/QR pairing
-   so rooms work without running the relay; teams (3v3) on top of rooms.
-3. **v0.4 — depth cover:** manual "scan the room" calibration that marks
-   walls/furniture zones where shots are blocked.
-4. **Gunsmith-lite:** unlockable blasters (23 in the reference game) as pure
-   stat cards — sights, barrels, batteries affecting shake/heat — with
-   supply-drop rewards between matches.
+1. **Camera overlay** — live feed (640×480) with transparent WebGL + 2D FX layers above it. ✅
+2. **Marker recognition** — each player shows a QR (`My marker`); opponents
+   detect it with the native `BarcodeDetector` (Android Chrome) or a
+   lazy-loaded jsQR fallback, throttled to ~6 fps on a downscaled frame. ✅
+3. **Virtual character over marker** — Three.js character (procedural idle/
+   walk animation, team colours) placed at the smoothed marker position;
+   last-known ghost from the synced anchor when the marker leaves frame. ✅
+4. **Projectiles & impacts** — centre-aim raycast into the 3D characters,
+   beam tracer, particle bursts, hit knockback + visor flash. ✅
+5. **Elimination + dropped objects** — character falls with ease-out to the
+   floor, an energy cell drops with gravity, bounces and settles; synced
+   to the whole room by the server's elim event. ✅
+6. **Socket.IO multiplayer** — `server.mjs` relay: teams auto-balanced,
+   server-validated shots (rate/alive/team checks), authoritative health/
+   score/respawn, 5-minute match timer + podium. ✅
+7. **Shared anchors** — marker positions are per-viewer (each phone sees the
+   marker where it is in *its* frame); anchors/health/events are the shared
+   state. True world-space SLAM anchors need WebXR and are device-gated. 🚧
+8. **Polish/perf** — DPR caps, lazy chunks (Three.js 197 KB gz only loads
+   in AR multiplayer; jsQR 48 KB gz only without BarcodeDetector),
+   no shadow filters in the hot loop. Ongoing.
+
+Not yet: WebXR native AR (Android Chrome experimental), depth-based cover,
+pose detection. The reference app's body/depth AI (YOLOX/RTMPose-class) is
+far too heavy for a 2 GB browser budget; QR markers are the deliberate
+lightweight substitute that still gives real recognition.
 
 ## Privacy
 

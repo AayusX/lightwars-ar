@@ -41,8 +41,8 @@
           </label>
           <label class="weapon">
             <input type="radio" name="mode" value="mp" />
-            <span class="weapon__name">Multiplayer — same Wi-Fi</span>
-            <span class="weapon__stats">Friends appear in your arena. Shoot them, their health drops.</span>
+            <span class="weapon__name">AR team battle — same Wi-Fi</span>
+            <span class="weapon__stats">Scan a friend's marker QR to lock on. Shoot them, their health drops.</span>
           </label>
         </fieldset>
 
@@ -117,6 +117,7 @@
       <section id="game" class="screen screen--game" hidden>
         <video id="cam" class="cam" autoplay playsinline muted></video>
         <div class="backdrop" aria-hidden="true"></div>
+        <canvas id="ar3d" class="ar3d" aria-hidden="true"></canvas>
         <canvas id="fx" class="fx" aria-label="Light Wars AR arena"></canvas>
 
         <div class="hud hud--top">
@@ -124,11 +125,23 @@
             <span class="hud__label">Wave <strong id="waveLabel">1</strong></span>
             <span class="hud__label">Score <strong id="scoreLabel">0</strong></span>
           </div>
+          <div class="hud__group hud__group--center">
+            <span class="match-timer" id="matchTimer" hidden>—:—</span>
+          </div>
           <div class="hud__group">
             <button id="soundBtn" class="icon-btn" type="button" aria-pressed="true">Sound on</button>
             <button id="pauseBtn" class="icon-btn" type="button">Pause</button>
             <button id="quitBtn" class="icon-btn" type="button">Quit</button>
           </div>
+        </div>
+
+        <div class="track-status" id="trackStatus" hidden>Searching for markers</div>
+
+        <div class="marker-overlay" id="markerOverlay" hidden>
+          <p class="marker-overlay__title">Show this to your friends</p>
+          <canvas id="markerCanvas" width="260" height="260"></canvas>
+          <p class="marker-overlay__label" id="markerLabel"></p>
+          <button id="markerCloseBtn" class="ghost-btn" type="button">Back to arena</button>
         </div>
 
         <div class="players-hud" id="playersHud" hidden></div>
@@ -141,6 +154,7 @@
         <div class="banner" id="banner" hidden></div>
 
         <div class="tacticals">
+          <button id="markerBtn" class="tac-btn" type="button" hidden>My marker</button>
           <button id="flashBtn" class="tac-btn" type="button">Flash <span id="flashCount">2</span></button>
           <button id="smokeBtn" class="tac-btn" type="button">Smoke <span id="smokeCount">2</span></button>
           <button id="coolBtn" class="tac-btn" type="button">Cool <span id="coolCount">1</span></button>

@@ -14,12 +14,16 @@ import {
   type WeaponSpec,
 } from './game/logic';
 import {
-  isServerMessage,
   playerMarkerRadius,
   swayAnchor,
-  type ClientMessage,
   type RemotePlayer,
+  type ScoreLine,
+  type Team,
 } from './game/multiplayer';
+import { decodeMarker, detectionToScreen, smoothPoint, encodeMarker, type ScreenPoint } from './game/ar';
+import { GameSession } from './ar/session';
+import { MarkerScanner, type MarkerDetection } from './ar/scanner';
+import { ArEngine } from './ar/engine';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -93,12 +97,17 @@ const state = {
   spawnQueue: [] as DroneSpec[],
   nextSpawnAt: 0,
   mode: 'solo' as 'solo' | 'mp',
-  ws: null as WebSocket | null,
+  session: null as GameSession | null,
   myId: '',
+  myTeam: 'red' as Team,
   roomCode: '',
   players: new Map<string, RemotePlayer>(),
   lastSyncAt: 0,
   evenFooting: false,
+  endsAt: 0,
+  arEngine: null as ArEngine | null,
+  scanner: null as MarkerScanner | null,
+  tracked: new Map<string, { point: ScreenPoint; widthPx: number; lastSeenAt: number }>(),
 };
 
 let audioCtx: AudioContext | null = null;
@@ -141,6 +150,7 @@ function resizeCanvas() {
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  state.arEngine?.resize();
 }
 
 function showBanner(text: string, ms = 1800) {
@@ -204,12 +214,18 @@ function droneScreenPos(d: Drone, w: number, h: number) {
   return { x: p.x, y: p.y + bounce, r: d.spec.radius * w };
 }
 
-/* ---------- multiplayer (same-WiFi relay) ---------- */
+/* ---------- multiplayer + AR session (Socket.IO) ---------- */
 
-function mpSend(message: ClientMessage) {
-  if (state.ws?.readyState === WebSocket.OPEN) {
-    state.ws.send(JSON.stringify(message));
-  }
+function mpSendShot(targetId: string) {
+  state.session?.shot(targetId);
+}
+
+function mpSendState(ax: number, ay: number) {
+  state.session?.state(ax, ay);
+}
+
+function mpSendTactical(kind: string) {
+  state.session?.tactical(kind);
 }
 
 function mpStatus(text: string) {
@@ -217,11 +233,8 @@ function mpStatus(text: string) {
   if (el) el.textContent = text;
 }
 
-function playerColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  const palette = ['#ff9a4d', '#9a7bc8', '#7dbb6a', '#5ab0d6', '#e5c84d', '#e5789a'];
-  return palette[hash % palette.length];
+function teamColorHex(team: string): string {
+  return team === 'red' ? '#d2483f' : '#5a86c9';
 }
 
 function renderPlayersHud() {
@@ -231,133 +244,133 @@ function renderPlayersHud() {
   const chips: string[] = [];
   for (const p of state.players.values()) {
     const me = p.id === state.myId;
+    const tracked = state.tracked.has(p.id);
     chips.push(
       `<span class="player-chip${p.alive ? '' : ' player-chip--out'}">` +
-        `<span class="player-chip__dot" style="background:${playerColor(p.id)}"></span>` +
-        `${escapeHtml(p.name)}${me ? ' (you)' : ''} <span class="player-chip__hp">${p.hp}</span></span>`,
+        `<span class="player-chip__dot" style="background:${teamColorHex(p.team)}"></span>` +
+        `${escapeHtml(p.name)}${me ? ' (you)' : ''} <span class="player-chip__hp">${p.hp}</span>` +
+        `${tracked ? '<span class="player-chip__track" title="Marker locked">locked</span>' : ''}</span>`,
     );
   }
   hud.innerHTML = chips.join('');
 }
 
-function handleServerMessage(msg: ReturnType<typeof JSON.parse>) {
-  if (!isServerMessage(msg)) return;
-  switch (msg.t) {
-    case 'room': {
-      state.myId = msg.id;
-      state.roomCode = msg.code;
-      state.evenFooting = msg.evenFooting;
-      mpStatus(
-        `Room ${msg.code} — share this code. ${msg.evenFooting ? 'Even Footing ON: equal damage for everyone.' : ''} Press "Enter the arena" when everyone is in.`,
-      );
-      break;
+const sessionEvents = {
+  onRoom(code: string, id: string, team: Team, evenFooting: boolean) {
+    state.myId = id;
+    state.roomCode = code;
+    state.myTeam = team;
+    state.evenFooting = evenFooting;
+    mpStatus(
+      `Room ${code} — you are on the ${team.toUpperCase()} team. Share the code, then press "Enter the arena".` +
+        (evenFooting ? ' Even Footing is ON: equal damage for everyone.' : ''),
+    );
+  },
+  onPlayers(players: RemotePlayer[], evenFooting: boolean, endsAt: number) {
+    state.players = new Map(players.map((p) => [p.id, p]));
+    state.evenFooting = evenFooting;
+    if (endsAt) state.endsAt = endsAt;
+    const me = state.players.get(state.myId);
+    if (me) {
+      state.hp = me.hp;
+      state.score = me.score;
+      state.myTeam = me.team;
     }
-    case 'players': {
-      state.players = new Map(msg.players.map((p) => [p.id, p]));
-      state.evenFooting = msg.evenFooting;
-      const me = state.players.get(state.myId);
-      if (me) {
-        state.hp = me.hp;
-        state.score = me.score;
-      }
-      renderPlayersHud();
-      refreshHud();
-      break;
+    renderPlayersHud();
+    refreshHud();
+  },
+  onPos(id: string, ax: number, ay: number) {
+    const p = state.players.get(id);
+    if (p) {
+      p.ax = ax;
+      p.ay = ay;
     }
-    case 'pos': {
-      const p = state.players.get(msg.id);
-      if (p) {
-        p.ax = msg.ax;
-        p.ay = msg.ay;
-      }
-      break;
+  },
+  onHit(data: { targetId: string; shooterId: string; shooterName: string; hp: number }) {
+    if (data.targetId === state.myId) {
+      state.damageAlpha = 0.6;
+      sfx.hurt();
+      tagCardName.textContent = data.shooterName;
+      tagCard.hidden = false;
+      window.setTimeout(() => {
+        tagCard.hidden = true;
+      }, 1200);
     }
-    case 'hit': {
-      if (msg.targetId === state.myId) {
-        state.damageAlpha = 0.6;
-        sfx.hurt();
-        tagCardName.textContent = msg.shooterName;
-        tagCard.hidden = false;
-        window.setTimeout(() => {
-          tagCard.hidden = true;
-        }, 1200);
-      }
-      if (msg.shooterId === state.myId) sfx.hit();
-      break;
+    if (data.shooterId === state.myId) {
+      sfx.hit();
+      state.arEngine?.playerHit(data.targetId);
     }
-    case 'elim': {
-      showBanner(
-        msg.killerId === state.myId
-          ? `You tagged out ${msg.victimName}`
-          : msg.victimId === state.myId
-            ? `Tagged out by ${msg.killerName} — respawning…`
-            : `${msg.killerName} tagged out ${msg.victimName}`,
-        2000,
-      );
-      break;
-    }
-    case 'respawn': {
-      if (msg.id === state.myId) showBanner('Back in — good hunting', 1400);
-      break;
-    }
-    case 'tactical': {
-      if (msg.fromId !== state.myId && msg.kind === 'flash') state.flashAlpha = 0.35;
-      break;
-    }
-    case 'error': {
-      mpStatus(msg.message);
-      break;
-    }
-  }
-}
+    if (data.targetId !== state.myId) state.arEngine?.playerHit(data.targetId);
+  },
+  onElim(data: { victimId: string; victimName: string; killerId: string; killerName: string }) {
+    state.arEngine?.playerEliminated(data.victimId);
+    showBanner(
+      data.killerId === state.myId
+        ? `You tagged out ${data.victimName}`
+        : data.victimId === state.myId
+          ? `Tagged out by ${data.killerName} — respawning in 5s`
+          : `${data.killerName} tagged out ${data.victimName}`,
+      2200,
+    );
+    beep(300, 60, 0.3, 'sawtooth', 0.07);
+  },
+  onRespawn(id: string) {
+    state.arEngine?.playerRespawned(id);
+    if (id === state.myId) showBanner('Back in — good hunting', 1400);
+  },
+  onTactical(data: { fromId: string; kind: string }) {
+    if (data.fromId !== state.myId && data.kind === 'flash') state.flashAlpha = 0.35;
+  },
+  onMatchStart(endsAt: number) {
+    state.endsAt = endsAt;
+    showBanner('Match started — 5 minutes', 1800);
+  },
+  onMatchEnd(scores: ScoreLine[]) {
+    state.running = false;
+    cancelAnimationFrame(state.raf);
+    stopCamera();
+    gameScreen.hidden = true;
+    $('podium').innerHTML = scores
+      .map((s) => `<li>${escapeHtml(s.name)} (${s.team}) — ${s.score} pts</li>`)
+      .join('');
+    $<HTMLElement>('finalScore').textContent = 'Match over. The arena resets for the next round.';
+    endScreen.hidden = false;
+    document.body.style.overflow = '';
+  },
+  onError(message: string) {
+    mpStatus(message);
+  },
+  onDisconnect() {
+    state.myId = '';
+    state.roomCode = '';
+    state.players.clear();
+    mpStatus('Disconnected from relay. Tap Create or Join to reconnect.');
+    renderPlayersHud();
+  },
+};
 
-function connectMultiplayer(kind: 'create' | 'join') {
+async function connectMultiplayer(kind: 'create' | 'join') {
   const name = $<HTMLInputElement>('playerName').value.trim() || 'AayusX';
   const chosen = document.querySelector<HTMLInputElement>('input[name="weapon"]:checked');
   const weapon = chosen?.value ?? 'onyx';
   const url = $<HTMLInputElement>('serverUrl').value.trim() || `ws://${location.hostname || 'localhost'}:8787`;
-  state.ws?.close();
+  state.session ??= new GameSession();
   mpStatus(`Connecting to ${url} …`);
-  const ws = new WebSocket(url);
-  state.ws = ws;
-  ws.addEventListener('open', () => {
-    if (kind === 'create') {
-      mpSend({
-        t: 'create',
+  try {
+    await state.session.connect(
+      url,
+      kind,
+      {
         name: name.slice(0, 16),
         weapon,
         evenFooting: $<HTMLInputElement>('evenFooting').checked,
-      });
-    } else {
-      const code = $<HTMLInputElement>('roomCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-      if (code.length !== 4) {
-        mpStatus('Enter the 4-letter room code first.');
-        ws.close();
-        return;
-      }
-      mpSend({ t: 'join', code, name: name.slice(0, 16), weapon });
-    }
-  });
-  ws.addEventListener('message', (event) => {
-    try {
-      handleServerMessage(JSON.parse(String(event.data)));
-    } catch {
-      /* ignore malformed frames */
-    }
-  });
-  ws.addEventListener('close', () => {
-    if (state.ws === ws) {
-      state.ws = null;
-      state.myId = '';
-      state.roomCode = '';
-      state.players.clear();
-      mpStatus('Disconnected from relay. Tap Create or Join to reconnect.');
-      renderPlayersHud();
-    }
-  });
-  ws.addEventListener('error', () => {
-    mpStatus(`Could not reach the relay at ${url}. Is "npm run server" running on that computer?`);
-  });
+        code: $<HTMLInputElement>('roomCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4),
+      },
+      sessionEvents,
+    );
+  } catch {
+    mpStatus(`Could not reach the relay at ${url}. Is "npm run server" running there?`);
+  }
 }
 
 function playerSeed(id: string): number {
@@ -395,13 +408,22 @@ function shoot() {
   });
 
   if (state.mode === 'mp') {
-    // The relay applies damage authoritatively; we just report the hit.
+    // Real AR path: raycast the 3D character under the crosshair aim.
+    // The relay then validates + applies damage for everyone.
+    const rayId = state.arEngine?.ready ? state.arEngine.centerHit(state.aimX, state.aimY) : null;
+    const target = rayId ? state.players.get(rayId) : undefined;
+    if (target && target.alive && target.team !== state.myTeam) {
+      mpSendShot(target.id);
+      refreshHud();
+      return;
+    }
+    // Fallback when the 3D layer is unavailable: tracked-marker hit test.
     for (const p of state.players.values()) {
-      if (p.id === state.myId || !p.alive) continue;
-      const sway = swayAnchor(p.ax, p.ay, playerSeed(p.id), now);
-      const pos = projectAnchor(sway.ax, sway.ay, w, h, state.tiltX, state.tiltY);
-      if (isHit(aimX, aimY, { x: pos.x, y: pos.y, r: playerMarkerRadius(w) })) {
-        mpSend({ t: 'shot', targetId: p.id });
+      if (p.id === state.myId || !p.alive || p.team === state.myTeam) continue;
+      const tracked = state.tracked.get(p.id);
+      if (!tracked) continue;
+      if (isHit(aimX, aimY, { x: tracked.point.x, y: tracked.point.y, r: Math.max(playerMarkerRadius(w), tracked.widthPx) })) {
+        mpSendShot(p.id);
         break;
       }
     }
@@ -468,7 +490,7 @@ function update(dt: number) {
     if (now - state.lastSyncAt > 120) {
       state.lastSyncAt = now;
       const sway = swayAnchor(0.5 + (state.aimX - 0.5) * 0.24, 0.45 + (state.aimY - 0.5) * 0.16, 5, now);
-      mpSend({ t: 'state', ax: sway.ax, ay: sway.ay });
+      mpSendState(sway.ax, sway.ay);
     }
     heatBar.style.width = `${state.heat}%`;
     return;
@@ -527,7 +549,7 @@ function draw(now: number) {
   const h = window.innerHeight;
   ctx.clearRect(0, 0, w, h);
 
-  if (state.mode === 'mp') {
+  if (state.mode === 'mp' && !state.arEngine?.ready) {
     for (const p of state.players.values()) {
       if (p.id === state.myId) continue;
       const sway = swayAnchor(p.ax, p.ay, playerSeed(p.id), now);
@@ -540,7 +562,7 @@ function draw(now: number) {
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = playerColor(p.id);
+      ctx.strokeStyle = teamColorHex(p.team);
       ctx.lineWidth = 3;
       ctx.stroke();
       // face: two eyes + visor
@@ -549,7 +571,7 @@ function draw(now: number) {
       ctx.arc(pos.x - r * 0.32, pos.y - r * 0.08, r * 0.11, 0, Math.PI * 2);
       ctx.arc(pos.x + r * 0.32, pos.y - r * 0.08, r * 0.11, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = playerColor(p.id);
+      ctx.strokeStyle = teamColorHex(p.team);
       ctx.lineWidth = Math.max(2, r * 0.07);
       ctx.beginPath();
       ctx.arc(pos.x, pos.y + r * 0.18, r * 0.34, 0.15 * Math.PI, 0.85 * Math.PI);
@@ -680,6 +702,42 @@ function loop(ts: number) {
   const dt = Math.min((ts - state.lastTs) / 1000 || 0, 0.05);
   state.lastTs = ts;
   if (!state.paused) update(dt);
+
+  if (state.mode === 'mp') {
+    // Marker scan (throttled inside) + 3D character placement/update.
+    if (state.scanner && !state.paused) void state.scanner.scan(video, ts);
+    if (state.arEngine?.ready) {
+      const now = performance.now();
+      for (const p of state.players.values()) {
+        if (p.id === state.myId) continue;
+        const tracked = state.tracked.get(p.id);
+        const fresh = tracked && now - tracked.lastSeenAt < 2500;
+        if (fresh) {
+          state.arEngine.placeFromScreen(p.id, tracked.point.x, tracked.point.y, Math.max(tracked.widthPx, 70));
+        } else {
+          // last-known ghost from the synced anchor (dimmed by distance of time)
+          const sway = swayAnchor(p.ax, p.ay, playerSeed(p.id), now);
+          const pos = projectAnchor(sway.ax, sway.ay, window.innerWidth, window.innerHeight, state.tiltX, state.tiltY);
+          state.arEngine.placeFromScreen(p.id, pos.x, pos.y, 90);
+        }
+      }
+      state.arEngine.update([...state.players.values()], state.myId, dt, ts / 1000);
+    }
+    updateTrackStatus();
+    const timerEl = document.getElementById('matchTimer');
+    if (timerEl) {
+      const nowMs = Date.now();
+      if (state.endsAt > nowMs) {
+        const left = Math.max(0, state.endsAt - nowMs);
+        const mm = Math.floor(left / 60000);
+        const ss = Math.floor((left % 60000) / 1000);
+        timerEl.textContent = `${mm}:${String(ss).padStart(2, '0')}`;
+      } else {
+        timerEl.textContent = '—:—';
+      }
+    }
+  }
+
   draw(ts);
   state.raf = window.requestAnimationFrame(loop);
 }
@@ -782,6 +840,94 @@ function resetMatchState() {
   state.lastShotAt = 0;
 }
 
+/* ---------- AR layer (Three.js characters over the camera) ---------- */
+
+function onMarkerDetections(hits: MarkerDetection[]) {
+  const now = performance.now();
+  for (const hit of hits) {
+    const payload = decodeMarker(hit.raw, state.roomCode);
+    if (!payload || payload.playerId === state.myId) continue;
+    if (!state.players.has(prefixToSocketId(payload.playerId))) continue;
+    const screen = detectionToScreen(hit.nx, hit.ny, window.innerWidth, window.innerHeight);
+    const prev = state.tracked.get(payload.playerId);
+    const point = prev ? smoothPoint(prev.point, screen, 0.16) : screen;
+    state.tracked.set(payload.playerId, {
+      point,
+      widthPx: hit.nw * window.innerWidth,
+      lastSeenAt: now,
+    });
+  }
+  renderPlayersHud();
+}
+
+// Marker payloads carry the socket id issued at room join; keep a direct
+// alias so detection looks up by the exact id the server broadcast.
+function prefixToSocketId(id: string): string {
+  return id;
+}
+
+async function initArLayer() {
+  const canvas3d = $<HTMLCanvasElement>('ar3d');
+  state.arEngine ??= new ArEngine();
+  const ok = await state.arEngine.init(canvas3d);
+  if (!ok) {
+    showBanner('3D layer unavailable on this device — marker targets only', 2200);
+    return;
+  }
+  state.arEngine.resize();
+  state.scanner ??= new MarkerScanner(onMarkerDetections);
+  updateTrackStatus();
+}
+
+function updateTrackStatus() {
+  const el = document.getElementById('trackStatus');
+  if (!el) return;
+  const now = performance.now();
+  let lockedName = '';
+  for (const [id, t] of state.tracked) {
+    if (now - t.lastSeenAt < 2500) lockedName = state.players.get(id)?.name ?? lockedName;
+  }
+  el.textContent = lockedName ? `Marker locked · ${lockedName}` : 'Searching for markers — aim at a friend’s QR';
+  el.classList.toggle('track-status--locked', lockedName !== '');
+}
+
+async function showMyMarker() {
+  const overlay = $('markerOverlay');
+  overlay.hidden = !overlay.hidden;
+  if (overlay.hidden || !state.myId) return;
+  const canvasEls = $<HTMLCanvasElement>('markerCanvas');
+  const payload = encodeMarker({
+    room: state.roomCode,
+    playerId: state.myId,
+    name: state.playerName,
+  });
+  try {
+    const { default: qrcode } = await import('qrcode-generator');
+    const qr = qrcode(0, 'M');
+    qr.addData(payload);
+    qr.make();
+    const count = qr.getModuleCount();
+    const size = 260;
+    const cell = Math.floor(size / count);
+    canvasEls.width = cell * count;
+    canvasEls.height = cell * count;
+    const cctx = canvasEls.getContext('2d');
+    if (!cctx) return;
+    cctx.fillStyle = '#ffffff';
+    cctx.fillRect(0, 0, canvasEls.width, canvasEls.height);
+    cctx.fillStyle = '#141012';
+    for (let r = 0; r < count; r += 1) {
+      for (let c = 0; c < count; c += 1) {
+        if (qr.isDark(r, c)) cctx.fillRect(c * cell, r * cell, cell, cell);
+      }
+    }
+  } catch {
+    showBanner('Marker could not be drawn on this device', 1800);
+  }
+  $<HTMLElement>('markerLabel').textContent =
+    `${state.playerName} · ${state.myTeam.toUpperCase()} team · room ${state.roomCode}`;
+}
+
 async function beginMatch() {
   const name = $<HTMLInputElement>('playerName').value.trim() || 'AayusX';
   state.playerName = name.slice(0, 16);
@@ -789,7 +935,7 @@ async function beginMatch() {
   state.weapon = WEAPONS[(chosen?.value as keyof typeof WEAPONS) ?? 'onyx'];
   const modeInput = document.querySelector<HTMLInputElement>('input[name="mode"]:checked');
   state.mode = modeInput?.value === 'mp' ? 'mp' : 'solo';
-  if (state.mode === 'mp' && (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.myId)) {
+  if (state.mode === 'mp' && (!state.session?.connected || !state.myId)) {
     mpStatus('Connect to a room first (Create room or Join), then enter the arena.');
     return;
   }
@@ -811,8 +957,12 @@ async function beginMatch() {
     state.hp = me?.hp ?? 100;
     state.score = me?.score ?? 0;
     waveLabel.textContent = 'VS';
-    showBanner(state.evenFooting ? 'EVEN FOOTING — EQUAL DAMAGE' : 'FRIENDLY FIRE ON', 1800);
+    showBanner(state.evenFooting ? 'Even Footing — equal damage' : 'AR team battle — scan a friend marker to lock on', 2000);
     renderPlayersHud();
+    $('markerBtn').hidden = false;
+    $('trackStatus').hidden = false;
+    $('matchTimer').hidden = false;
+    await initArLayer();
   } else {
     startWave(1);
   }
@@ -825,8 +975,12 @@ async function beginMatch() {
 function endToLobby() {
   state.running = false;
   cancelAnimationFrame(state.raf);
-  state.ws?.close();
-  state.ws = null;
+  state.session?.disconnect();
+  state.session = null;
+  $('markerBtn').hidden = true;
+  $('trackStatus').hidden = true;
+  $('matchTimer').hidden = true;
+  $('markerOverlay').hidden = true;
   stopCamera();
   gameScreen.hidden = true;
   endScreen.hidden = true;
@@ -922,7 +1076,7 @@ function useFlash() {
   state.flashCharges -= 1;
   state.flashAlpha = 0.95;
   for (const d of state.drones) d.stunLeft = TACTICALS.flashStunSec;
-  if (state.mode === 'mp') mpSend({ t: 'tactical', kind: 'flash' });
+  if (state.mode === 'mp') mpSendTactical('flash');
   beep(1200, 900, 0.2, 'sine', 0.06);
   refreshHud();
 }
@@ -931,7 +1085,7 @@ function useSmoke() {
   if (!state.running || state.paused || state.smokeCharges <= 0) return;
   state.smokeCharges -= 1;
   state.smokeLeft = TACTICALS.smokeSec;
-  if (state.mode === 'mp') mpSend({ t: 'tactical', kind: 'smoke' });
+  if (state.mode === 'mp') mpSendTactical('smoke');
   refreshHud();
 }
 
@@ -939,7 +1093,7 @@ function useCool() {
   if (!state.running || state.paused || state.coolCharges <= 0) return;
   state.coolCharges -= 1;
   state.heat = 0;
-  if (state.mode === 'mp') mpSend({ t: 'tactical', kind: 'cool' });
+  if (state.mode === 'mp') mpSendTactical('cool');
   refreshHud();
 }
 
@@ -971,8 +1125,12 @@ for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="mod
   });
 }
 
-$('createRoomBtn').addEventListener('click', () => connectMultiplayer('create'));
-$('joinRoomBtn').addEventListener('click', () => connectMultiplayer('join'));
+$('createRoomBtn').addEventListener('click', () => void connectMultiplayer('create'));
+$('joinRoomBtn').addEventListener('click', () => void connectMultiplayer('join'));
+$('markerBtn').addEventListener('click', () => void showMyMarker());
+$('markerCloseBtn').addEventListener('click', () => {
+  $('markerOverlay').hidden = true;
+});
 
 // Small debug/readout hook (used by automated play-tests; harmless in prod).
 (window as unknown as { __lightWars?: unknown }).__lightWars = {

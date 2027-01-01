@@ -1,16 +1,19 @@
 /**
- * Light Wars AR multiplayer protocol (client side types + pure helpers).
+ * Light Wars AR multiplayer protocol (Socket.IO, server-authoritative).
  *
- * Transport is a plain WebSocket to the tiny relay in server.mjs (same
- * Wi-Fi). The server is authoritative for health/score: clients report a
- * "shot landed on target X" event, the server applies weapon damage
- * (or the flat Even-Footing damage) and broadcasts the result to the room.
+ * The relay (server.mjs) owns teams, health, scores, respawns and the
+ * match timer. Clients report shots and their arena anchor; the server
+ * validates (rate limit, alive, no friendly fire) and broadcasts results.
+ * Clients can never set their own score or health.
  */
+
+export type Team = 'red' | 'blue';
 
 export interface RemotePlayer {
   id: string;
   name: string;
   weapon: string;
+  team: Team;
   hp: number;
   alive: boolean;
   score: number;
@@ -18,30 +21,48 @@ export interface RemotePlayer {
   ay: number;
 }
 
+export interface ScoreLine {
+  id: string;
+  name: string;
+  team: Team;
+  score: number;
+}
+
 export type ServerMessage =
-  | { t: 'room'; code: string; id: string; evenFooting: boolean }
-  | { t: 'players'; players: RemotePlayer[]; evenFooting: boolean }
+  | { t: 'room'; code: string; id: string; evenFooting: boolean; team: Team }
+  | { t: 'players'; players: RemotePlayer[]; evenFooting: boolean; endsAt: number }
   | { t: 'pos'; id: string; ax: number; ay: number }
   | { t: 'hit'; targetId: string; shooterId: string; shooterName: string; damage: number; hp: number }
-  | { t: 'elim'; victimId: string; victimName: string; killerId: string; killerName: string }
+  | { t: 'elim'; victimId: string; victimName: string; killerId: string; killerName: string; team: Team }
   | { t: 'respawn'; id: string }
   | { t: 'tactical'; fromId: string; fromName: string; kind: string }
+  | { t: 'matchStart'; endsAt: number; durationMs: number }
+  | { t: 'matchEnd'; scores: ScoreLine[] }
   | { t: 'error'; message: string };
-
-export type ClientMessage =
-  | { t: 'create'; name: string; weapon: string; evenFooting: boolean }
-  | { t: 'join'; code: string; name: string; weapon: string }
-  | { t: 'state'; ax: number; ay: number }
-  | { t: 'shot'; targetId: string }
-  | { t: 'tactical'; kind: string };
 
 export function isServerMessage(value: unknown): value is ServerMessage {
   if (typeof value !== 'object' || value === null) return false;
   const t = (value as { t?: unknown }).t;
   return (
     t === 'room' || t === 'players' || t === 'pos' || t === 'hit' ||
-    t === 'elim' || t === 'respawn' || t === 'tactical' || t === 'error'
+    t === 'elim' || t === 'respawn' || t === 'tactical' ||
+    t === 'matchStart' || t === 'matchEnd' || t === 'error'
   );
+}
+
+/** Smaller team wins the new player (mirrors the relay rule). */
+export function balancedTeam(players: Pick<RemotePlayer, 'team'>[]): Team {
+  let red = 0;
+  let blue = 0;
+  for (const p of players) {
+    if (p.team === 'red') red += 1;
+    else blue += 1;
+  }
+  return red <= blue ? 'red' : 'blue';
+}
+
+export function teamScore(players: RemotePlayer[], team: Team): number {
+  return players.filter((p) => p.team === team).reduce((sum, p) => sum + p.score, 0);
 }
 
 /** Marker radius for a remote player, relative to arena width. */
