@@ -12,6 +12,17 @@ const useHttps = process.env.LIGHTWARS_HTTPS === '1';
 
 export default defineConfig({
   plugins: useHttps ? [basicSsl()] : [],
+  server: {
+    // Same-origin Socket.IO proxy: phones connect to wss://<game-host>
+    // and Vite forwards to the local relay on 8787. This avoids mixed
+    // content (https page → ws:// relay) and port juggling on LAN/tunnels.
+    proxy: {
+      '/socket.io': {
+        target: 'ws://localhost:8787',
+        ws: true,
+      },
+    },
+  },
   build: {
     target: 'es2020',
     cssMinify: true,

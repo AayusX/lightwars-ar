@@ -353,7 +353,9 @@ async function connectMultiplayer(kind: 'create' | 'join') {
   const name = $<HTMLInputElement>('playerName').value.trim() || 'AayusX';
   const chosen = document.querySelector<HTMLInputElement>('input[name="weapon"]:checked');
   const weapon = chosen?.value ?? 'onyx';
-  const url = $<HTMLInputElement>('serverUrl').value.trim() || `ws://${location.hostname || 'localhost'}:8787`;
+  const url =
+    $<HTMLInputElement>('serverUrl').value.trim() ||
+    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
   state.session ??= new GameSession();
   mpStatus(`Connecting to ${url} …`);
   try {
@@ -1117,7 +1119,10 @@ $('soundBtn').addEventListener('click', (event) => {
 
 const mpPanel = $('mpPanel');
 const serverInput = $<HTMLInputElement>('serverUrl');
-serverInput.value = `ws://${location.hostname || 'localhost'}:8787`;
+// Same-origin by default: works over localhost, LAN HTTPS, and tunnels
+// (the dev server proxies /socket.io to the relay). Players can override
+// with a direct relay address like wss://…trycloudflare.com or ws://192.168.1.10:8787.
+serverInput.value = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
 
 for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="mode"]')) {
   radio.addEventListener('change', () => {
